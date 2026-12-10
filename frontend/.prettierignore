@@ -1,0 +1,9 @@
+node_modules
+coverage
+dist
+playwright-report
+test-results
+public/deployment.json
+package-lock.json
+nginx.conf
+Dockerfile

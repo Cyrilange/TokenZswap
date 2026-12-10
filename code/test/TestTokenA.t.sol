@@ -2,111 +2,97 @@
 pragma solidity ^0.8.33;
 
 import {Test} from "forge-std/Test.sol";
+import {IERC20Errors} from "@openzeppelin/contracts/interfaces/draft-IERC6093.sol";
 import {TestTokenA} from "../src/TestTokenA.sol";
 
 contract TestTokenATest is Test {
-
     TestTokenA token;
 
     address alice;
     address bob;
 
-	//this function set up all the test by  giving addresses and making the supply for the token
-
+    /// @dev Creates two wallets and assigns the initial supply to the deployer.
     function setUp() public {
-		alice = makeAddr("alice");
-    	bob = makeAddr("bob");
+        alice = makeAddr("alice");
+        bob = makeAddr("bob");
         token = new TestTokenA(1_000_000 ether);
     }
 
+    /// @dev The deployer receives the full initial supply.
+    function testInitialSupply() public view {
+        uint256 initialSupply = 1_000_000 ether;
+        assertEq(token.totalSupply(), initialSupply);
+        assertEq(token.balanceOf(address(this)), initialSupply);
+    }
 
-	//this function test the initial supply ( view because we dont alter the database)
+    /// @dev A transfer debits the sender and credits the recipient.
+    function testTransfer() public {
+        uint256 amount = 100 ether;
 
-	function testInitialSupply() public view{
-		uint256 initialSupply = 1_000_000 ether;
-		assertEq(token.totalSupply(), initialSupply);
-    	assertEq(token.balanceOf(address(this)), initialSupply);
-}
+        assertTrue(token.transfer(alice, amount));
 
-	//this function test if we can transfer the token
+        assertEq(token.balanceOf(alice), amount);
+        assertEq(token.balanceOf(address(this)), 1_000_000 ether - amount);
+    }
 
-	function testTransfer() public {
-		uint256 amount = 100 ether;
+    /// @dev A holder can transfer their full balance to another wallet.
+    function testAliceTransfersToBob() public {
+        uint256 amount = 250 ether;
+        assertTrue(token.transfer(alice, amount));
+        vm.prank(alice);
+        assertTrue(token.transfer(bob, amount));
+        assertEq(token.balanceOf(alice), 0);
+        assertEq(token.balanceOf(bob), amount);
+    }
 
-		assertTrue(token.transfer(alice, amount));
+    /// @dev An approval records the allowance for the intended spender.
+    function testApprove() public {
+        uint256 amount = 125 ether;
+        vm.prank(alice);
+        assertTrue(token.approve(bob, amount));
+        assertEq(token.allowance(alice, bob), amount);
+    }
 
-		assertEq(token.balanceOf(alice), amount);
-		assertEq(
-			token.balanceOf(address(this)),
-			1_000_000 ether - amount
-		);
-	}
+    /// @dev An approved spender may transfer tokens within their allowance.
+    function testTransferFrom() public {
+        uint256 amount = 125 ether;
+        assertTrue(token.transfer(alice, amount));
+        vm.prank(alice);
+        token.approve(bob, amount);
+        vm.prank(bob);
+        assertTrue(token.transferFrom(alice, bob, amount));
+        assertEq(token.balanceOf(alice), 0);
+        assertEq(token.balanceOf(bob), amount);
+    }
 
-	//this function test that alice can transfer tokens to bob
+    /// @dev An approved spender cannot transfer more tokens than the allowance.
+    function testTransferFromExceedsAllowance() public {
+        uint256 amount = 125 ether;
+        assertTrue(token.transfer(alice, 280 ether));
+        vm.prank(alice);
+        assertTrue(token.approve(bob, amount));
 
-	function aliceTesttransfertToBob() public  {
-		uint256 amount = 250 ether;
-		assertTrue(token.transfer(alice, amount));
-		vm.prank(alice);
-		assertTrue(token.transfer(bob, amount));
-		assertEq(token.balanceOf(alice), 0);
-    	assertEq(token.balanceOf(bob), amount);
-	}
+        vm.expectRevert(
+            abi.encodeWithSelector(IERC20Errors.ERC20InsufficientAllowance.selector, bob, amount, 280 ether)
+        );
+        vm.prank(bob);
+        bool transferred = token.transferFrom(alice, bob, 280 ether);
+        assertFalse(transferred);
+    }
 
-	//this function test if alice can approve an amount to transfer at bob
-
-	function testApprove() public {
-		uint256 amount = 125 ether;
-		vm.prank(alice);
-		assertTrue(token.approve(bob, amount));
-		assertEq(token.allowance(alice, bob), amount);
-	}
-
-	//this function test if bob can spend the alice's token
-
-	function testTransferFrom() public {
-		uint256 amount = 125 ether;
-		assertTrue(token.transfer(alice, amount));
-		vm.prank(alice);
-		token.approve(bob, amount);
-		vm.prank(bob);
-		assertTrue(token.transferFrom(alice, bob, amount));
-		assertEq(token.balanceOf(alice), 0);
-		assertEq(token.balanceOf(bob), amount);
-	}
-
-	//this function test if bob can spend the alice's token but willf ail because bob try to take bigger amount
-
-	function testTransferFromExceedsAllowance() public {
-		uint256 amount = 125 ether;
-
-		assertTrue(token.transfer(alice, amount));
-
-		vm.prank(alice);
-		assertTrue(token.approve(bob, amount));
-
-		vm.prank(bob);
-
-		try token.transferFrom(alice, bob, 280 ether) returns (bool success) {
-			assertFalse(success);
-		} catch {
-			// Expected: Bob is not allowed to spend 280 TKA
-		}
-	}
-
-	    // Test that a user can claim tokens from the faucet
+    /// @dev A faucet claim credits the configured amount to the caller.
     function testFaucet() public {
         uint256 faucetAmount = token.FAUCET_AMOUNT();
-		vm.warp(1 days);
+        vm.warp(1 days);
         vm.prank(alice);
         token.faucet();
 
         assertEq(token.balanceOf(alice), faucetAmount);
     }
 
-    // Test that a user cannot claim twice before the cooldown expires
+    /// @dev The same wallet cannot claim again within the cooldown.
     function testFaucetCooldown() public {
-		vm.warp(1 days);
+        vm.warp(1 days);
         vm.startPrank(alice);
 
         token.faucet();
