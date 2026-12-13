@@ -15,7 +15,6 @@ const [tokenB, nft, amm, faucet] = [0, 1, 2, 3].map((nonce) =>
 );
 const abis = new Map([
   [sf2, new Interface(contracts.tokenA.abi)],
-  [tokenB, new Interface(contracts.tokenB.abi)],
   [amm, new Interface(contracts.amm.abi)],
   [lp, new Interface(contracts.lp.abi)],
   [faucet, new Interface(contracts.sf2Faucet.abi)],
@@ -283,47 +282,38 @@ it('requires Sepolia before connecting and verifies a recovered transaction from
   expect(sent).toHaveLength(1);
 });
 
-it('recovers batched SF2 transfer and token approvals from receipt events', async () => {
+it('recovers a successful SF2 transfer wrapped by a MetaMask batch', async () => {
   const { wallet, session } = fixture();
-  for (let i = 0; i < 7; i++) {
+  for (let i = 0; i < 4; i++) {
     await session.send(i);
-    if (i < 4) {
-      await session.refresh();
-      continue;
-    }
-    const request = wallet.request;
-    wallet.request = async (args) => {
-      const result = await request(args);
-      if (args.method === 'eth_getTransactionByHash' && result)
-        return {
-          ...(result as object),
-          to: '0x00000000000000000000000000000000000000db',
-          input: '0x1234',
-        };
-      if (args.method === 'eth_getTransactionReceipt' && result) {
-        const token = i === 6 ? tokenB : sf2;
-        const abi = abis.get(token)!;
-        const log =
-          i === 4
-            ? abi.encodeEventLog(abi.getEvent('Transfer')!, [
-                owner,
-                faucet,
-                parseEther('100000'),
-              ])
-            : abi.encodeEventLog(abi.getEvent('Approval')!, [
-                owner,
-                amm,
-                parseEther('10000'),
-              ]);
-        return { ...(result as object), logs: [{ address: token, ...log }] };
-      }
-      return result;
-    };
     await session.refresh();
-    wallet.request = request;
   }
-  expect(session.confirmed).toHaveLength(7);
+  await session.send(4);
+  const hash = session.pending!;
+  const request = wallet.request;
+  const transfer = abis
+    .get(sf2)!
+    .encodeEventLog(abis.get(sf2)!.getEvent('Transfer')!, [
+      owner,
+      faucet,
+      parseEther('100000'),
+    ]);
+  wallet.request = async (args) => {
+    const result = await request(args);
+    if (args.method === 'eth_getTransactionByHash' && result)
+      return {
+        ...(result as object),
+        to: '0x00000000000000000000000000000000000000db',
+        input: '0x1234',
+      };
+    if (args.method === 'eth_getTransactionReceipt' && result)
+      return { ...(result as object), logs: [{ address: sf2, ...transfer }] };
+    return result;
+  };
+  await session.refresh();
+  expect(session.confirmed).toHaveLength(5);
   expect(session.pending).toBeUndefined();
+  expect(hash).toMatch(/^0x/);
 });
 
 it('keeps the session visible when a saved transaction needs recovery', async () => {

@@ -133,34 +133,19 @@ async function verify(
   const directCall =
     (tx?.to ? address(tx.to) : undefined) === expected.to &&
     tx?.input.toLowerCase() === expected.data.toLowerCase();
-  const bundledTokenAction =
-    index >= 4 &&
-    index <= 6 &&
+  const bundledSf2Transfer =
+    index === 4 &&
     BigInt(receipt.status) === 1n &&
     (receipt.logs ?? []).some((log) => {
-      const tokenKey = index === 6 ? 'tokenB' : 'tokenA';
-      if (address(log.address) !== known[tokenKey]) return false;
+      if (address(log.address) !== sf2) return false;
       try {
-        const tokenInterface = new Interface(contracts[tokenKey].abi);
-        if (index === 4) {
-          const [from, to, amount] = tokenInterface.parseLog({
-            topics: log.topics,
-            data: log.data,
-          })!.args;
-          return (
-            address(from) === owner &&
-            address(to) === known.sf2Faucet &&
-            amount === stock
-          );
-        }
-        const [account, spender, amount] = tokenInterface.parseLog({
-          topics: log.topics,
-          data: log.data,
-        })!.args;
+        const [from, to, amount] = new Interface(contracts.tokenA.abi).parseLog(
+          { topics: log.topics, data: log.data },
+        )!.args;
         return (
-          address(account) === owner &&
-          address(spender) === known.amm &&
-          amount === reserve
+          address(from) === owner &&
+          address(to) === known.sf2Faucet &&
+          amount === stock
         );
       } catch {
         return false;
@@ -172,7 +157,7 @@ async function verify(
     receipt.transactionHash !== hash ||
     tx.blockHash !== receipt.blockHash ||
     address(tx.from) !== owner ||
-    (!directCall && !bundledTokenAction) ||
+    (!directCall && !bundledSf2Transfer) ||
     BigInt(tx.value) !== 0n
   ) {
     throw new Error(
