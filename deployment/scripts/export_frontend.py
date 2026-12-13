@@ -10,7 +10,8 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACTS = {
     "amm": "AMM",
-    "tokenA": "TestTokenA",
+    "tokenA": "SocialFii42",
+    "sf2Faucet": "SF2Faucet",
     "tokenB": "TestTokenB",
     "lp": "LPToken",
     "nft": "TestNFT",
@@ -49,6 +50,9 @@ def export(chain_id: int, rpc_url: str | None, output: Path) -> None:
     for tx in txs:
         if tx["transactionType"] == "CREATE":
             addresses[tx["contractName"]] = tx["contractAddress"]
+            # Sepolia reuses SF2, so the AMM constructor is the authoritative source on both chains.
+            if tx["contractName"] == "AMM":
+                addresses["SocialFii42"] = tx["arguments"][0]
         for child in tx.get("additionalContracts", []):
             addresses[child["contractName"]] = child["address"]
 
@@ -78,6 +82,8 @@ def current_amm(chain_id: int, rpc_url: str | None, output: Path) -> None:
     try:
         config = json.loads(output.read_text())
     except (OSError, ValueError):
+        return
+    if not config.get("sf2Faucet"):
         return
     if config.get("chainId") == chain_id and config.get("rpcUrl") == rpc_url:
         print(config.get("amm", {}).get("address", ""))

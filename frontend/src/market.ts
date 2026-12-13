@@ -26,6 +26,7 @@ export type Deployment = {
   rpcUrl?: string;
   amm: Asset;
   tokenA: Asset;
+  sf2Faucet: Asset;
   tokenB: Asset;
   lp: Asset;
   nft: Asset;
@@ -83,6 +84,7 @@ export async function loadDeployment(): Promise<Deployment> {
   for (const asset of [
     deployment.amm,
     deployment.tokenA,
+    deployment.sf2Faucet,
     deployment.tokenB,
     deployment.lp,
     deployment.nft,
@@ -191,6 +193,8 @@ export function errorMessage(error: unknown): string {
     return 'You rejected the wallet request.';
   if (codes.includes(4100))
     return 'Your wallet has not authorized this account for TokenZswap. Renew wallet access and try again.';
+  if (messages.some((message) => /SF2 faucet empty/i.test(message)))
+    return 'The SF2 faucet needs a refill. Contact the deployment operator.';
   if (messages.some((message) => /faucet cooldown/i.test(message)))
     return 'Wait three minutes between claims of the same test token.';
   if (
@@ -318,7 +322,17 @@ export function createMarket(
   deployment: Deployment,
   account: string,
 ) {
-  const provider = new BrowserProvider(wallet, 'any');
+  // Anvil can mine between two reads within ethers' default 250 ms cache window.
+  const provider = new BrowserProvider(
+    wallet,
+    'any',
+    deployment.chainId === 31337 ? { cacheTimeout: -1 } : undefined,
+  );
+  const sf2Faucet = new Contract(
+    deployment.sf2Faucet.address,
+    deployment.sf2Faucet.abi,
+    provider,
+  );
   const amm = new Contract(
     deployment.amm.address,
     deployment.amm.abi,
@@ -527,14 +541,16 @@ export function createMarket(
       if ((await provider.getBalance(account)) === 0n) {
         throw new Error(
           deployment.chainId === 11155111
-            ? 'Get Sepolia ETH for gas before claiming TKA or TKB.'
+            ? 'Get Sepolia ETH for gas before claiming SF2 or TKB.'
             : fundingUrl
               ? 'Your wallet has no test ETH for gas. Select Get local test ETH, then claim your tokens.'
-              : 'Fund this account with Anvil test ETH before claiming TKA or TKB.',
+              : 'Fund this account with Anvil test ETH before claiming SF2 or TKB.',
         );
       }
       await submit('Claim test tokens', report, (signer) =>
-        tokens[side].connect(signer).getFunction('faucet')(),
+        (side === 'A' ? sf2Faucet : tokens.B)
+          .connect(signer)
+          .getFunction('faucet')(),
       );
     },
     /** Approves the input and sends the selected direction's AMM swap. */

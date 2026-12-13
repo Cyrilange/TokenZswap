@@ -1,4 +1,6 @@
 import { randomBytes } from 'node:crypto';
+import { Contract, JsonRpcProvider, getAddress } from 'ethers';
+import type { Deployment } from '../src/market';
 import type { Page } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -59,12 +61,27 @@ async function injectWallet(page: Page, account: string) {
   }, account);
 }
 
+/** Lists the demo NFT for 12 SF2 and waits for confirmed escrow. */
+async function listDemoForSF2(page: Page) {
+  await page.getByRole('button', { name: 'List an NFT' }).click();
+  await page
+    .getByRole('spinbutton', { name: 'NFT token ID' })
+    .or(page.getByRole('textbox', { name: 'NFT token ID' }))
+    .fill('0');
+  await page.getByRole('textbox', { name: 'Fixed price' }).fill('12');
+  await page.getByRole('combobox', { name: 'Payment' }).click();
+  await page.getByRole('option', { name: 'SF2' }).click();
+  await page.getByRole('button', { name: 'List NFT', exact: true }).click();
+  await expect(page.getByText('NFT listed in escrow.')).toBeVisible();
+  await expect(page.getByText('12 SF2')).toBeVisible();
+}
+
 /** Exercises all mandatory browser workflows using an injected provider backed by real Anvil. */
 test('wallet swaps, deposits, withdraws, buys, lists, and cancels', async ({
   page,
 }) => {
   const accounts = (await rpcRequest('eth_accounts')).result as string[];
-  expect(accounts.length).toBeGreaterThan(1);
+  expect(accounts.length).toBeGreaterThan(4);
   const buyer = accounts[1];
   await injectWallet(page, buyer);
 
@@ -78,15 +95,15 @@ test('wallet swaps, deposits, withdraws, buys, lists, and cancels', async ({
     .getByRole('button', { name: 'Browser wallet' })
     .click();
   await expect(page.getByTestId('reserve-a')).toHaveText('10,000');
-  await page.getByRole('button', { name: 'Claim TKA' }).click();
-  await expect(page.getByText('TKA claim confirmed.')).toBeVisible();
+  await page.getByRole('button', { name: 'Claim SF2' }).click();
+  await expect(page.getByText('SF2 claim confirmed.')).toBeVisible();
   await page.getByRole('button', { name: 'Claim TKB' }).click();
   await expect(page.getByText('TKB claim confirmed.')).toBeVisible();
-  await expect(page.getByText('Available 1,000 TKA')).toBeVisible();
+  await expect(page.getByText('Available 1,000 SF2')).toBeVisible();
 
   await page.getByRole('tab', { name: 'Wallet', exact: true }).click();
   const assets = page.getByLabel('Wallet assets');
-  await expect(assets.getByText('1,000 TKA')).toBeVisible();
+  await expect(assets.getByText('1,000 SF2')).toBeVisible();
   await expect(assets.getByText('1,000 TKB')).toBeVisible();
   await expect(assets.getByText(/ ETH$/)).toBeVisible();
   await expect(assets.getByText('0 TZLP')).toBeVisible();
@@ -107,13 +124,26 @@ test('wallet swaps, deposits, withdraws, buys, lists, and cancels', async ({
   await expect(page.getByText('Swap confirmed.')).toBeVisible();
   await expect(page.getByTestId('reserve-a')).toHaveText('10,100');
 
+  await page.getByRole('button', { name: 'Reverse swap direction' }).click();
+  await page.getByRole('textbox', { name: 'You pay' }).fill('10');
+  await page.getByRole('button', { name: 'Swap tokens' }).click();
+  await expect(page.getByTestId('reserve-a')).not.toHaveText('10,100');
+  await expect(page.getByText('Swap confirmed.')).toBeVisible();
+
   await page.getByRole('tab', { name: 'Liquidity' }).click();
-  await page.getByRole('textbox', { name: 'Maximum TKA' }).fill('10');
+  await page.getByRole('textbox', { name: 'Maximum SF2' }).fill('10');
   await page.getByRole('textbox', { name: 'Maximum TKB' }).fill('10');
   await page.getByRole('button', { name: 'Add liquidity' }).click();
   await expect(page.getByText('Deposit confirmed.')).toBeVisible();
   await expect(page.getByTestId('lp-balance')).not.toHaveText('0');
   await page.getByRole('button', { name: 'Withdraw', exact: true }).click();
+  const shares = page.getByTestId('lp-balance');
+  const beforeWithdrawal = await shares.innerText();
+  await page.getByRole('textbox', { name: 'LP shares' }).fill('1');
+  await page.getByRole('button', { name: 'Remove liquidity' }).click();
+  await expect(page.getByText('Withdrawal confirmed.')).toBeVisible();
+  await expect(shares).not.toHaveText(beforeWithdrawal);
+  await expect(shares).not.toHaveText('0');
   await page.getByRole('button', { name: 'Use all LP shares' }).click();
   await page.getByRole('button', { name: 'Remove liquidity' }).click();
   await expect(page.getByText('Withdrawal confirmed.')).toBeVisible();
@@ -131,17 +161,7 @@ test('wallet swaps, deposits, withdraws, buys, lists, and cancels', async ({
   await expect(
     page.getByText('No active listings on this page.'),
   ).toBeVisible();
-  await page.getByRole('button', { name: 'List an NFT' }).click();
-  await page
-    .getByRole('spinbutton', { name: 'NFT token ID' })
-    .or(page.getByRole('textbox', { name: 'NFT token ID' }))
-    .fill('0');
-  await page.getByRole('textbox', { name: 'Fixed price' }).fill('12');
-  await page.getByRole('combobox', { name: 'Payment' }).click();
-  await page.getByRole('option', { name: 'TKA' }).click();
-  await page.getByRole('button', { name: 'List NFT', exact: true }).click();
-  await expect(page.getByText('NFT listed in escrow.')).toBeVisible();
-  await expect(page.getByText('12 TKA')).toBeVisible();
+  await listDemoForSF2(page);
   await page.getByRole('button', { name: 'Cancel listing' }).click();
   await expect(
     page.getByText('Listing cancelled. NFT returned.'),
@@ -149,6 +169,46 @@ test('wallet swaps, deposits, withdraws, buys, lists, and cancels', async ({
   await expect(
     page.getByText('No active listings on this page.'),
   ).toBeVisible();
+  // Relist the returned NFT and settle the second sale from a different wallet.
+  await listDemoForSF2(page);
+  const secondBuyer = accounts[4];
+  const config: Deployment = await (
+    await page.request.get('/deployment.json')
+  ).json();
+  const provider = new JsonRpcProvider(rpc);
+  const sf2 = new Contract(config.tokenA.address, config.tokenA.abi, provider);
+  const nft = new Contract(config.nft.address, config.nft.abi, provider);
+  const amm = new Contract(config.amm.address, config.amm.abi, provider);
+  const other = await page.context().newPage();
+  try {
+    expect(await nft.ownerOf(0n)).toBe(getAddress(config.amm.address));
+    const sellerBefore: bigint = await sf2.balanceOf(buyer);
+    const reserves = await Promise.all([amm.reserveA(), amm.reserveB()]);
+    await injectWallet(other, secondBuyer);
+    await other.goto('/');
+    await other
+      .getByRole('banner')
+      .getByRole('button', { name: 'Connect wallet' })
+      .click();
+    await other
+      .getByRole('dialog')
+      .getByRole('button', { name: 'Browser wallet' })
+      .click();
+    await other.getByRole('button', { name: 'Claim SF2' }).click();
+    await expect(other.getByText('SF2 claim confirmed.')).toBeVisible();
+    await other.getByRole('tab', { name: 'NFT market' }).click();
+    await other.getByRole('button', { name: 'Buy NFT' }).click();
+    await expect(other.getByText('NFT purchase confirmed.')).toBeVisible();
+    expect(await nft.ownerOf(0n)).toBe(getAddress(secondBuyer));
+    expect(await sf2.balanceOf(secondBuyer)).toBe(988n * 10n ** 18n);
+    expect(await sf2.balanceOf(buyer)).toBe(sellerBefore + 12n * 10n ** 18n);
+    expect(await Promise.all([amm.reserveA(), amm.reserveB()])).toEqual(
+      reserves,
+    );
+  } finally {
+    provider.destroy();
+    await other.close();
+  }
   await page.getByRole('button', { name: 'Disconnect wallet' }).click();
   await expect(
     page.getByText('Connect your wallet to get started'),
@@ -306,7 +366,7 @@ test('MetaMask and Trust Wallet route transactions to their own Anvil accounts',
     .click();
   await chooser.getByRole('button', { name: 'MetaMask' }).click();
   await page.getByRole('button', { name: 'Switch to Anvil Local' }).click();
-  await page.getByRole('button', { name: 'Claim TKA' }).click();
+  await page.getByRole('button', { name: 'Claim SF2' }).click();
   await expect(page.getByText(/has not authorized this account/)).toBeVisible();
   await page.getByRole('button', { name: 'Renew wallet access' }).click();
   await expect(
@@ -315,8 +375,8 @@ test('MetaMask and Trust Wallet route transactions to their own Anvil accounts',
   expect(
     requests.filter(({ method }) => method === 'eth_sendTransaction'),
   ).toHaveLength(2);
-  await page.getByRole('button', { name: 'Claim TKA' }).click();
-  await expect(page.getByText('TKA claim confirmed.')).toBeVisible();
+  await page.getByRole('button', { name: 'Claim SF2' }).click();
+  await expect(page.getByText('SF2 claim confirmed.')).toBeVisible();
 
   const signatures = requests.filter(
     ({ method }) => method === 'eth_sendTransaction',
@@ -334,7 +394,7 @@ test('MetaMask and Trust Wallet route transactions to their own Anvil accounts',
 });
 
 /** Proves a fresh account can get local ETH and sign a normal token claim afterward. */
-test('funds a fresh local wallet before claiming TKA', async ({ page }) => {
+test('funds a fresh local wallet before claiming SF2', async ({ page }) => {
   expect((await rpcRequest('web3_clientVersion')).result).toMatch(/^anvil\//i);
   expect((await rpcRequest('eth_chainId')).result).toBe('0x7a69');
   const account = `0x${randomBytes(20).toString('hex')}`;
@@ -356,7 +416,7 @@ test('funds a fresh local wallet before claiming TKA', async ({ page }) => {
       .getByRole('dialog')
       .getByRole('button', { name: 'Browser wallet' })
       .click();
-    await page.getByRole('button', { name: 'Claim TKA' }).click();
+    await page.getByRole('button', { name: 'Claim SF2' }).click();
     await expect(
       page.getByText(/Your wallet has no test ETH for gas/),
     ).toBeVisible();
@@ -367,8 +427,8 @@ test('funds a fresh local wallet before claiming TKA', async ({ page }) => {
     expect(
       BigInt((await rpcRequest('eth_getBalance', [account, 'latest'])).result),
     ).toBe(10n ** 18n);
-    await page.getByRole('button', { name: 'Claim TKA' }).click();
-    await expect(page.getByText('TKA claim confirmed.')).toBeVisible();
+    await page.getByRole('button', { name: 'Claim SF2' }).click();
+    await expect(page.getByText('SF2 claim confirmed.')).toBeVisible();
   } finally {
     await rpcRequest('anvil_stopImpersonatingAccount', [account]);
   }

@@ -3,10 +3,10 @@ pragma solidity ^0.8.33;
 
 import {Test} from "forge-std/Test.sol";
 import {IERC20Errors} from "@openzeppelin/contracts/interfaces/draft-IERC6093.sol";
-import {TestTokenA} from "../src/TestTokenA.sol";
+import {TestTokenB} from "../src/TestTokenB.sol";
 
-contract TestTokenATest is Test {
-    TestTokenA token;
+contract TestTokenBTest is Test {
+    TestTokenB token;
 
     address alice;
     address bob;
@@ -15,7 +15,7 @@ contract TestTokenATest is Test {
     function setUp() public {
         alice = makeAddr("alice");
         bob = makeAddr("bob");
-        token = new TestTokenA(1_000_000 ether);
+        token = new TestTokenB(1_000_000 ether);
     }
 
     /// @dev The deployer receives the full initial supply.

@@ -36,6 +36,7 @@ jobs:
       - name: Validate Compose and start the application
         working-directory: .
         run: |
+          make test-deployment
           docker compose -f deployment/compose.yaml config --quiet
           make up
           curl --retry 20 --retry-all-errors --retry-delay 1 --fail http://127.0.0.1:8080/health

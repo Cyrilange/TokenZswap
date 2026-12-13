@@ -44,6 +44,7 @@ const deployment: Deployment = {
   chainId: 31337,
   amm: asset(3),
   tokenA: asset(4),
+  sf2Faucet: asset(9),
   tokenB: asset(5),
   lp: asset(6),
   nft: asset(7),
@@ -70,7 +71,7 @@ function setup(overrides: Partial<Deployment> = {}) {
       method === 'eth_accounts' ? [wallet.account] : wallet.chain,
   };
   const tokenA = {
-    symbol: async () => 'TKA',
+    symbol: async () => 'SF2',
     balanceOf: async () => 500n,
     decimals: async () => 18n,
     allowance: vi.fn().mockResolvedValue(0n),
@@ -104,6 +105,7 @@ function setup(overrides: Partial<Deployment> = {}) {
     listings: readListing,
   });
   contract(deployment.tokenA.address, tokenA);
+  contract(deployment.sf2Faucet.address);
   contract(deployment.tokenB.address, tokenB);
   contract(deployment.lp.address, { ...tokenA, symbol: async () => 'TZLP' });
   contract(deployment.nft.address, { ownerOf, getApproved, isApprovedForAll });
@@ -232,12 +234,14 @@ it('uses exact approvals before contract writes and preserves explicit chain con
   const { market } = setup();
   const report = vi.fn();
   await market.claim('A', report);
+  await market.claim('B', report);
   await market.swap('A', 50n, report);
   await market.swap('B', 50n, report);
   await market.addLiquidity(90n, 60n, report);
   await market.removeLiquidity(12n, report);
   expect(mocks.send.mock.calls).toEqual([
-    [deployment.tokenA.address, 'faucet'],
+    [deployment.sf2Faucet.address, 'faucet'],
+    [deployment.tokenB.address, 'faucet'],
     [deployment.tokenA.address, 'approve', deployment.amm.address, 50n],
     [deployment.amm.address, 'swapAForB', 50n],
     [deployment.amm.address, 'swapBForA', 50n],
@@ -247,7 +251,7 @@ it('uses exact approvals before contract writes and preserves explicit chain con
   ]);
   expect(report).toHaveBeenCalledWith({
     phase: 'wallet',
-    label: 'Approve TKA',
+    label: 'Approve SF2',
   });
   expect(report).toHaveBeenCalledWith({
     phase: 'pending',

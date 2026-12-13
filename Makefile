@@ -1,4 +1,4 @@
-.PHONY: all build test test-contracts test-frontend test-e2e bigtest test-gas clean fclean re install-forge install-deps up down chain-up chain-down frontend-up deploy-local deploy-sepolia up-sepolia ensure-local-deployment check-sepolia-wallet-rpc
+.PHONY: all build test test-contracts test-deployment test-frontend test-e2e bigtest test-gas clean fclean re install-forge install-deps up down chain-up chain-down frontend-up deploy-local deploy-sepolia up-sepolia ensure-local-deployment check-sepolia-wallet-rpc
 
 FORGE ?= $(or $(shell command -v forge),$(HOME)/.foundry/bin/forge)
 CAST ?= $(or $(shell command -v cast),$(HOME)/.foundry/bin/cast)
@@ -41,10 +41,13 @@ install-deps: install-forge
 build: install-deps
 	cd $(CODE) && $(FORGE) build
 
-test: test-contracts test-frontend
+test: test-contracts test-deployment test-frontend
 
 test-contracts: install-deps
 	cd $(CODE) && $(FORGE) test
+
+test-deployment:
+	python3 -B -m unittest discover -s deployment/scripts
 
 test-frontend:
 	npm --prefix frontend test

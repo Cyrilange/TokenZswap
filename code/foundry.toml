@@ -4,3 +4,8 @@ out = "out"
 libs = ["lib"]
 solc = "0.8.35"
 evm_version = "osaka"
+
+[profile.default.invariant]
+runs = 128
+depth = 64
+fail_on_revert = true

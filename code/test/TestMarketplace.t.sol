@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.33;
 
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {Test} from "forge-std/Test.sol";
-import {IERC20Errors, IERC721Errors} from "@openzeppelin/contracts/interfaces/draft-IERC6093.sol";
+import {IERC721Errors} from "@openzeppelin/contracts/interfaces/draft-IERC6093.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {AMM} from "../src/AMM.sol";
 import {TestNFT} from "../src/TestNFT.sol";
-import {TestTokenA} from "../src/TestTokenA.sol";
+import {SocialFii42} from "../src/SocialFii42.sol";
 import {TestTokenB} from "../src/TestTokenB.sol";
 
 contract TestMarketplace is Test {
@@ -14,13 +15,13 @@ contract TestMarketplace is Test {
     address private seller = makeAddr("seller");
     address private buyer = makeAddr("buyer");
     AMM private amm;
-    TestTokenA private tokenA;
+    SocialFii42 private tokenA;
     TestTokenB private tokenB;
     TestNFT private nft;
 
     /// @dev Seeds the pool and gives separate wallets assets to trade outside the pool.
     function setUp() public {
-        tokenA = new TestTokenA(10_000 ether);
+        tokenA = new SocialFii42();
         tokenB = new TestTokenB(10_000 ether);
         nft = new TestNFT();
         amm = new AMM(address(tokenA), address(tokenB));
@@ -129,9 +130,7 @@ contract TestMarketplace is Test {
     /// @dev A failed payment reverts the entire purchase and preserves the listing.
     function testMissingPaymentApprovalKeepsNFTInEscrow() public {
         uint256 id = _list(address(tokenA));
-        vm.expectRevert(
-            abi.encodeWithSelector(IERC20Errors.ERC20InsufficientAllowance.selector, address(amm), 0, PRICE)
-        );
+        vm.expectRevert("Not enought tokens allowed");
         vm.prank(buyer);
         amm.buyNFT(id);
         assertEq(nft.ownerOf(0), address(amm));
@@ -151,6 +150,34 @@ contract TestMarketplace is Test {
         assertEq(tokenA.balanceOf(seller), 0);
         assertEq(nft.ownerOf(0), address(amm));
         _assertActive(id, true);
+    }
+
+    /// @dev A collection that silently skips the transfer must not create an unbacked listing.
+    function testSkippedEscrowTransferCannotCreateListing() public {
+        vm.mockCall(
+            address(nft),
+            abi.encodeWithSignature("safeTransferFrom(address,address,uint256)", seller, address(amm), 0),
+            bytes("")
+        );
+        vm.expectRevert(AMM.EscrowTransferFailed.selector);
+        vm.prank(seller);
+        amm.listNFT(address(nft), 0, address(tokenA), PRICE);
+        assertEq(amm.nextListingId(), 0);
+        assertEq(nft.ownerOf(0), seller);
+    }
+
+    /// @dev The ERC-721 recipient cannot reenter an AMM trade during settlement.
+    function testReentrantBuyerBlockedDuringDelivery() public {
+        CallbackBuyer recipient = new CallbackBuyer();
+        uint256 id = _list(address(tokenA));
+        assertTrue(tokenA.transfer(address(recipient), PRICE));
+        recipient.buy(amm, IERC20(address(tokenA)), PRICE, id);
+        assertTrue(recipient.blocked());
+        assertEq(tokenA.balanceOf(seller), PRICE);
+        assertEq(nft.ownerOf(0), address(recipient));
+        assertEq(amm.reserveA(), 1_000 ether);
+        assertEq(amm.reserveB(), 2_000 ether);
+        _assertActive(id, false);
     }
 
     /// @dev Unsolicited safe transfers cannot bypass the listing flow.
@@ -174,5 +201,28 @@ contract TestMarketplace is Test {
     function _assertActive(uint256 listingId, bool expected) private view {
         (,,,,, bool active) = amm.listings(listingId);
         assertEq(active, expected);
+    }
+}
+
+/// @dev Tries to enter the pool while receiving an escrowed asset.
+contract CallbackBuyer {
+    /// @dev Confirms that the nested call reached the guard and was rejected.
+    bool public blocked;
+
+    /// @dev Gives the AMM the exact price and purchases the specified listing.
+    function buy(AMM pool, IERC20 token, uint256 price, uint256 id) external {
+        token.approve(address(pool), price);
+        pool.buyNFT(id);
+    }
+
+    /// @dev Accepts the NFT after probing a second state-changing entry point.
+    function onERC721Received(address operator, address, uint256, bytes calldata) external returns (bytes4) {
+        try AMM(operator).swapAForB(1 ether) {
+            revert("Unexpected nested swap");
+        } catch (bytes memory reason) {
+            blocked = keccak256(reason)
+                == keccak256(abi.encodeWithSelector(ReentrancyGuard.ReentrancyGuardReentrantCall.selector));
+        }
+        return this.onERC721Received.selector;
     }
 }

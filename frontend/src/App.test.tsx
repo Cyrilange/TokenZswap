@@ -22,11 +22,12 @@ const deployment: Deployment = {
   chainId: 31337,
   amm: asset,
   tokenA: asset,
+  sf2Faucet: asset,
   tokenB: asset,
   lp: asset,
   nft: asset,
 };
-const token = { balance: 2000n, decimals: 0, symbol: 'TKA', reserve: 1000n };
+const token = { balance: 2000n, decimals: 0, symbol: 'SF2', reserve: 1000n };
 const pool: Pool = {
   A: token,
   B: { ...token, symbol: 'TKB' },
@@ -174,7 +175,7 @@ it('validates input, shows wallet and mining states, refreshes the pool and hand
   const amount = await screen.findByRole('textbox', { name: 'You pay' });
   await user.type(amount, '2001');
   await user.click(screen.getByRole('button', { name: 'Swap tokens' }));
-  expect(await screen.findByText('Insufficient TKA balance.')).toBeVisible();
+  expect(await screen.findByText('Insufficient SF2 balance.')).toBeVisible();
   await user.clear(amount);
   await user.type(amount, '100');
   await user.click(
@@ -195,7 +196,7 @@ it('validates input, shows wallet and mining states, refreshes the pool and hand
   expect(await screen.findByText('Swap confirmed.')).toBeVisible();
   await waitFor(() => expect(market.getPool).toHaveBeenCalledTimes(2));
   market.claim.mockRejectedValueOnce({ code: 4001 });
-  await user.click(screen.getByRole('button', { name: 'Claim TKA' }));
+  await user.click(screen.getByRole('button', { name: 'Claim SF2' }));
   expect(
     await screen.findByText('You rejected the wallet request.'),
   ).toBeVisible();
@@ -207,7 +208,7 @@ it('submits the two deposit limits and lets the user redeem the full LP balance'
   await connectBrowserWallet(user, fakeWallet().wallet);
   await screen.findByRole('textbox', { name: 'You pay' });
   await user.click(screen.getByRole('tab', { name: 'Liquidity' }));
-  await user.type(screen.getByRole('textbox', { name: 'Maximum TKA' }), '7');
+  await user.type(screen.getByRole('textbox', { name: 'Maximum SF2' }), '7');
   await user.type(screen.getByRole('textbox', { name: 'Maximum TKB' }), '8');
   await user.click(screen.getByRole('button', { name: 'Add liquidity' }));
   expect(market.addLiquidity).toHaveBeenCalledWith(
@@ -454,7 +455,7 @@ it('shows wallet balances, tracks a token, and refreshes the portfolio when the 
   await connectBrowserWallet(user, wallet);
   await user.click(await screen.findByRole('tab', { name: 'Wallet' }));
   expect(await screen.findByText('2 ETH')).toBeVisible();
-  expect(await screen.findByText('2,000 TKA')).toBeVisible();
+  expect(await screen.findByText('2,000 SF2')).toBeVisible();
   expect(screen.getByText('2,000 TKB')).toBeVisible();
   expect(screen.getByText('20 TZLP')).toBeVisible();
 
@@ -503,7 +504,7 @@ it('renews wallet access after an unauthorized faucet request and leaves the ret
     info: { error: { code: 4100 } },
   });
   await connectBrowserWallet(user, wallet);
-  await user.click(await screen.findByRole('button', { name: 'Claim TKA' }));
+  await user.click(await screen.findByRole('button', { name: 'Claim SF2' }));
   expect(
     await screen.findByText(/has not authorized this account/),
   ).toBeVisible();
@@ -515,8 +516,8 @@ it('renews wallet access after an unauthorized faucet request and leaves the ret
     }),
   );
   expect(market.claim).toHaveBeenCalledTimes(1);
-  await user.click(await screen.findByRole('button', { name: 'Claim TKA' }));
-  expect(await screen.findByText('TKA claim confirmed.')).toBeVisible();
+  await user.click(await screen.findByRole('button', { name: 'Claim SF2' }));
+  expect(await screen.findByText('SF2 claim confirmed.')).toBeVisible();
 });
 
 it('offers local test ETH before claiming from the token faucet', async () => {

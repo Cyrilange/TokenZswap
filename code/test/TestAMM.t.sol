@@ -3,28 +3,31 @@ pragma solidity ^0.8.33;
 
 import {Test} from "forge-std/Test.sol";
 import {AMM} from "../src/AMM.sol";
-import {TestTokenA} from "../src/TestTokenA.sol";
+import {SocialFii42} from "../src/SocialFii42.sol";
 import {TestTokenB} from "../src/TestTokenB.sol";
 
 contract TestAMM is Test {
     AMM amm;
-    TestTokenA tokenA;
+    SocialFii42 tokenA;
     TestTokenB tokenB;
 
+    /// @dev Deploys the original Tokenizer and a separate TKB instance.
     function setUp() public {
         uint256 initialSupply = 1_000_000 ether;
 
-        tokenA = new TestTokenA(initialSupply);
+        tokenA = new SocialFii42();
         tokenB = new TestTokenB(initialSupply);
 
         amm = new AMM(address(tokenA), address(tokenB));
     }
 
+    /// @dev Confirms the economic pair is bound in the correct order.
     function testTokens() public view {
         assertEq(address(amm.tokenA()), address(tokenA));
         assertEq(address(amm.tokenB()), address(tokenB));
     }
 
+    /// @dev Verifies the first deposit and geometric mean share issuance.
     function testAddLiquidityFirstDeposit() public {
         uint256 amountA = 1_000 ether;
         uint256 amountB = 1_000 ether;
@@ -33,7 +36,8 @@ contract TestAMM is Test {
         tokenA.approve(address(amm), amountA);
         tokenB.approve(address(amm), amountB);
 
-        // Add liquidity.
+        vm.expectEmit(true, false, false, true, address(amm));
+        emit AMM.LiquidityAdded(address(this), amountA, amountB, 1_000 ether);
         amm.addLiquidity(amountA, amountB);
 
         // Check the pool reserves.
@@ -49,6 +53,7 @@ contract TestAMM is Test {
         assertEq(tokenB.balanceOf(address(amm)), amountB);
     }
 
+    /// @dev A second provider receives proportional shares.
     function testAddLiquiditySecondDeposit() public {
         uint256 firstAmountA = 1_000 ether;
         uint256 firstAmountB = 1_000 ether;
@@ -94,6 +99,7 @@ contract TestAMM is Test {
         assertEq(amm.lpToken().totalSupply(), 1_100 ether);
     }
 
+    /// @dev A mismatched exact deposit cannot dilute other providers.
     function testAddLiquidityRevertsWithInvalidRatio() public {
         uint256 firstAmountA = 1_000 ether;
         uint256 firstAmountB = 1_000 ether;
@@ -115,7 +121,7 @@ contract TestAMM is Test {
         tokenA.approve(address(amm), secondAmountA);
         tokenB.approve(address(amm), secondAmountB);
 
-        // 100 TKA / 50 TKB does not match the pool ratio 1:1.
+        // 100 SF2 / 50 TKB does not match the pool ratio 1:1.
         vm.expectRevert("Invalid token ratio");
         amm.addLiquidity(secondAmountA, secondAmountB);
 
@@ -180,6 +186,7 @@ contract TestAMM is Test {
         assertEq(tokenB.balanceOf(address(amm)), 0);
     }
 
+    /// @dev Burning half the shares releases half of both reserves.
     function testRemoveLiquidity() public {
         uint256 amountA = 1_000 ether;
         uint256 amountB = 1_000 ether;
@@ -199,6 +206,8 @@ contract TestAMM is Test {
         uint256 balanceABefore = tokenA.balanceOf(address(this));
         uint256 balanceBBefore = tokenB.balanceOf(address(this));
 
+        vm.expectEmit(true, false, false, true, address(amm));
+        emit AMM.LiquidityRemoved(address(this), 500 ether, 500 ether, liquidityToRemove);
         amm.removeLiquidity(liquidityToRemove);
 
         // Alice should receive half of each reserve.
@@ -217,14 +226,15 @@ contract TestAMM is Test {
         assertEq(amm.lpToken().totalSupply(), 500 ether);
     }
 
+    /// @dev Checks the reserve changes and the amount received in TKB.
     function testSwapAForB() public {
         address bob = makeAddr("bob");
 
-        // Create a pool: 1000 TKA / 1000 TKB
+        // Create a pool: 1000 SF2 / 1000 TKB
         uint256 amountA = 1_000 ether;
         uint256 amountB = 1_000 ether;
 
-        // Bob will swap 100 TKA.
+        // Bob will swap 100 SF2.
         uint256 amountToSwap = 100 ether;
 
         // Add the initial liquidity.
@@ -233,7 +243,7 @@ contract TestAMM is Test {
 
         amm.addLiquidity(amountA, amountB);
 
-        // Give TKA to Bob.
+        // Give SF2 to Bob.
         require(tokenA.transfer(bob, amountToSwap), "Token A transfer failed");
 
         // Bob approves the AMM.
@@ -241,7 +251,7 @@ contract TestAMM is Test {
 
         tokenA.approve(address(amm), amountToSwap);
 
-        // Bob swaps 100 TKA for TKB.
+        // Bob swaps 100 SF2 for TKB.
         uint256 amountBReceived = amm.swapAForB(amountToSwap);
 
         vm.stopPrank();
@@ -255,10 +265,11 @@ contract TestAMM is Test {
         assertEq(amm.reserveB(), 1_000 ether - amountBReceived);
     }
 
+    /// @dev Checks the reserve changes and the amount received in SF2.
     function testSwapBForA() public {
         address bob = makeAddr("bob");
 
-        // Create a pool: 1000 TKA / 1000 TKB
+        // Create a pool: 1000 SF2 / 1000 TKB
         uint256 amountA = 1_000 ether;
         uint256 amountB = 1_000 ether;
 
@@ -279,12 +290,12 @@ contract TestAMM is Test {
 
         tokenB.approve(address(amm), amountToSwap);
 
-        // Bob swaps 100 TKB for TKA.
+        // Bob swaps 100 TKB for SF2.
         uint256 amountAReceived = amm.swapBForA(amountToSwap);
 
         vm.stopPrank();
 
-        // Check how many TKA Bob received.
+        // Check how many SF2 Bob received.
         assertEq(tokenA.balanceOf(bob), amountAReceived);
 
         // Check the pool reserves.
@@ -292,6 +303,7 @@ contract TestAMM is Test {
         assertEq(amm.reserveA(), 1_000 ether - amountAReceived);
     }
 
+    /// @dev Checks that only the effective input contributes to the quote.
     function testSwapAForBAppliesFee() public {
         address bob = makeAddr("bob");
 
@@ -305,7 +317,7 @@ contract TestAMM is Test {
 
         amm.addLiquidity(amountA, amountB);
 
-        // Give TKA to Bob.
+        // Give SF2 to Bob.
         require(tokenA.transfer(bob, amountToSwap), "Token A transfer failed");
 
         // Calculate the expected output using the 3% fee.
@@ -323,5 +335,80 @@ contract TestAMM is Test {
 
         // The actual result must match the formula including the 3% fee.
         assertEq(actualAmountBOut, expectedAmountBOut);
+    }
+
+    /// @dev A pair needs two distinct deployed assets.
+    function testInvalidPairs() public {
+        vm.expectRevert("Invalid token A");
+        new AMM(address(0), address(tokenB));
+        vm.expectRevert("Invalid token B");
+        new AMM(address(tokenA), address(0));
+        vm.expectRevert("Tokens must be different");
+        new AMM(address(tokenA), address(tokenA));
+    }
+
+    /// @dev Invalid orders must fail before any tokens are pulled.
+    function testEmptyAndZeroOrders() public {
+        vm.expectRevert("Amount A must be greater than zero");
+        amm.addLiquidity(0, 1);
+        vm.expectRevert("Amount B must be greater than zero");
+        amm.addLiquidity(1, 0);
+        vm.expectRevert("Insufficient liquidity");
+        amm.addLiquidityBalanced(1, 0, 0);
+        vm.expectRevert("Liquidity must be greater than zero");
+        amm.removeLiquidity(0);
+        vm.expectRevert("Insufficient liquidity");
+        amm.removeLiquidity(1);
+        vm.expectRevert("Input amount must be greater than zero");
+        amm.swapAForB(0);
+        vm.expectRevert("Insufficient liquidity");
+        amm.swapBForA(1 ether);
+    }
+
+    /// @dev Neither zero-output swaps nor dust redemptions should consume balances.
+    function testDustRounding() public {
+        tokenA.approve(address(amm), 101 ether);
+        tokenB.approve(address(amm), 102 ether);
+        amm.addLiquidity(100 ether, 100 ether);
+        vm.expectRevert("Insufficient output amount");
+        amm.swapAForB(1);
+        amm.swapAForB(1 ether);
+        vm.expectRevert("Insufficient Token B amount");
+        amm.removeLiquidity(1);
+        amm.swapBForA(1 ether);
+        assertGt(amm.reserveB(), 100 ether);
+        amm.swapBForA(0.1 ether);
+        vm.expectRevert("Insufficient Token A amount");
+        amm.removeLiquidity(1);
+        assertEq(amm.lpToken().totalSupply(), 100 ether);
+    }
+
+    /// @dev A missing SF2 allowance cannot corrupt the pool, and direct donations do not mint LP shares.
+    function testMissingApprovalAndDonation() public {
+        tokenA.approve(address(amm), 1 ether);
+        tokenB.approve(address(amm), 1 ether);
+        amm.addLiquidity(1 ether, 1 ether);
+        vm.expectRevert("Not enought tokens allowed");
+        amm.swapAForB(0.1 ether);
+        assertTrue(tokenA.transfer(address(amm), 2 ether));
+        assertEq(amm.reserveA(), 1 ether);
+        assertEq(amm.lpToken().totalSupply(), 1 ether);
+        amm.removeLiquidity(1 ether);
+        assertEq(tokenA.balanceOf(address(amm)), 2 ether);
+        assertEq(amm.reserveA(), 0);
+    }
+
+    /// @dev Check the two floors in the reverse direction with arbitrary base-unit inputs.
+    function testFuzzReversePrice(uint256 seed) public {
+        uint256 amount = bound(seed, 10, 500 ether);
+        tokenA.approve(address(amm), 1_000 ether);
+        tokenB.approve(address(amm), 2_000 ether + amount);
+        amm.addLiquidity(1_000 ether, 2_000 ether);
+        uint256 effective = amount * 97 / 100;
+        uint256 expected = effective * 1_000 ether / (2_000 ether + effective);
+        vm.expectEmit(true, true, true, true, address(amm));
+        emit AMM.Swap(address(this), address(tokenB), address(tokenA), amount, expected);
+        assertEq(amm.swapBForA(amount), expected);
+        assertEq(amm.reserveB(), 2_000 ether + amount);
     }
 }

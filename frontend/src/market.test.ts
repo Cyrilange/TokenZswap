@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   address,
+  createMarket,
   displayAmount,
   errorMessage,
   loadDeployment,
@@ -22,6 +23,7 @@ const deployment: Deployment = {
   rpcUrl: 'http://127.0.0.1:8545',
   amm: asset,
   tokenA: asset,
+  sf2Faucet: asset,
   tokenB: asset,
   lp: asset,
   nft: asset,
@@ -75,6 +77,25 @@ describe('exact token and listing amounts', () => {
 });
 
 describe('deployment and injected wallet', () => {
+  it('rereads the Anvil balance immediately after a confirmed top-up', async () => {
+    let balance = '0x0';
+    const wallet: Wallet = {
+      async request({ method }) {
+        if (method === 'eth_chainId') return '0x7a69';
+        if (method === 'eth_getBalance') return balance;
+        throw new Error('Unexpected request');
+      },
+    };
+    const market = createMarket(wallet, deployment, asset.address);
+    expect(await market.getNativeBalance()).toBe(0n);
+    balance = '0xde0b6b3a7640000';
+    expect(await market.getNativeBalance()).toBe(10n ** 18n);
+  });
+
+  it('explains how to restore a depleted SF2 faucet', () => {
+    expect(errorMessage({ reason: 'SF2 faucet empty' })).toMatch(/refill/);
+  });
+
   it('requires a supported deployment with valid address and ABI data', async () => {
     const request = vi
       .fn()
@@ -86,12 +107,17 @@ describe('deployment and injected wallet', () => {
       })
       .mockResolvedValueOnce({
         ok: true,
+        json: async () => ({ ...deployment, sf2Faucet: undefined }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
         json: async () => ({ ...deployment, amm: undefined }),
       });
     vi.stubGlobal('fetch', request);
     await expect(loadDeployment()).resolves.toEqual(deployment);
     await expect(loadDeployment()).rejects.toThrow('No deployment');
     await expect(loadDeployment()).rejects.toThrow('Anvil or Ethereum Sepolia');
+    await expect(loadDeployment()).rejects.toThrow('contract ABI');
     await expect(loadDeployment()).rejects.toThrow('contract ABI');
     expect(request).toHaveBeenCalledWith('/deployment.json', {
       cache: 'no-store',
