@@ -305,8 +305,8 @@ export function Deployer() {
                 'Select Ethereum Sepolia and connect the SF2 owner account.',
               );
             const current = new Session(option.provider, account);
-            await current.refresh();
             setSession(current);
+            await current.refresh();
           });
         }}
       />

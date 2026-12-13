@@ -282,6 +282,28 @@ it('requires Sepolia before connecting and verifies a recovered transaction from
   expect(sent).toHaveLength(1);
 });
 
+it('keeps the session visible when a saved transaction needs recovery', async () => {
+  const { wallet, state, session } = fixture();
+  await session.send(0);
+  localStorage.setItem(session.key, JSON.stringify([toBeHex(1, 32)]));
+  const request = wallet.request;
+  wallet.request = async (args) => {
+    const result = await request(args);
+    if (args.method === 'eth_getTransactionByHash' && result)
+      return { ...(result as object), input: '0x1234' };
+    return result;
+  };
+  inject(wallet);
+  const user = userEvent.setup();
+  render(<Deployer />);
+  await user.click(screen.getByText('Connect wallet'));
+  await user.click(await screen.findByRole('button', { name: 'MetaMask' }));
+  expect(await screen.findByText(/Transaction does not match/)).toBeVisible();
+  await user.click(await screen.findByText(/Recover a confirmed/));
+  expect(screen.getByLabelText('Confirmed transaction hash')).toBeVisible();
+  expect(state.account).toBe(owner);
+});
+
 it('clears only an explicitly dismissed signature with no hash', async () => {
   const { wallet, session, sent } = fixture();
   inject(wallet);
