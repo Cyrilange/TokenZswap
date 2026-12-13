@@ -18,6 +18,7 @@ type Receipt = {
   contractAddress: string | null;
   transactionHash: string;
   blockHash: string;
+  logs?: { address: string; topics: string[]; data: string }[];
 };
 type Transaction = {
   from: string;
@@ -129,14 +130,34 @@ async function verify(
     params: [hash],
   });
   const expected = order(index, owner, known);
+  const directCall =
+    (tx?.to ? address(tx.to) : undefined) === expected.to &&
+    tx?.input.toLowerCase() === expected.data.toLowerCase();
+  const bundledSf2Transfer =
+    index === 4 &&
+    BigInt(receipt.status) === 1n &&
+    (receipt.logs ?? []).some((log) => {
+      if (address(log.address) !== sf2) return false;
+      try {
+        const [from, to, amount] = new Interface(contracts.tokenA.abi).parseLog(
+          { topics: log.topics, data: log.data },
+        )!.args;
+        return (
+          address(from) === owner &&
+          address(to) === known.sf2Faucet &&
+          amount === stock
+        );
+      } catch {
+        return false;
+      }
+    });
   if (
     !tx ||
     tx.hash !== hash ||
     receipt.transactionHash !== hash ||
     tx.blockHash !== receipt.blockHash ||
     address(tx.from) !== owner ||
-    (tx.to ? address(tx.to) : undefined) !== expected.to ||
-    tx.input.toLowerCase() !== expected.data.toLowerCase() ||
+    (!directCall && !bundledSf2Transfer) ||
     BigInt(tx.value) !== 0n
   ) {
     throw new Error(

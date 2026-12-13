@@ -282,6 +282,40 @@ it('requires Sepolia before connecting and verifies a recovered transaction from
   expect(sent).toHaveLength(1);
 });
 
+it('recovers a successful SF2 transfer wrapped by a MetaMask batch', async () => {
+  const { wallet, session } = fixture();
+  for (let i = 0; i < 4; i++) {
+    await session.send(i);
+    await session.refresh();
+  }
+  await session.send(4);
+  const hash = session.pending!;
+  const request = wallet.request;
+  const transfer = abis
+    .get(sf2)!
+    .encodeEventLog(abis.get(sf2)!.getEvent('Transfer')!, [
+      owner,
+      faucet,
+      parseEther('100000'),
+    ]);
+  wallet.request = async (args) => {
+    const result = await request(args);
+    if (args.method === 'eth_getTransactionByHash' && result)
+      return {
+        ...(result as object),
+        to: '0x00000000000000000000000000000000000000db',
+        input: '0x1234',
+      };
+    if (args.method === 'eth_getTransactionReceipt' && result)
+      return { ...(result as object), logs: [{ address: sf2, ...transfer }] };
+    return result;
+  };
+  await session.refresh();
+  expect(session.confirmed).toHaveLength(5);
+  expect(session.pending).toBeUndefined();
+  expect(hash).toMatch(/^0x/);
+});
+
 it('keeps the session visible when a saved transaction needs recovery', async () => {
   const { wallet, state, session } = fixture();
   await session.send(0);
