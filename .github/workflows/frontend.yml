@@ -30,6 +30,8 @@ jobs:
           launcher=$!
           trap 'kill -- "-$launcher" 2>/dev/null || true' EXIT
           curl -fsS --retry 90 --retry-connrefused --retry-delay 1 http://127.0.0.1:4174/ | grep -F 'TokenZswap · Sepolia deployment'
+      - run: make test-etherscan
+        working-directory: .
       - run: npm run format:check
       - run: npm run lint
       - run: npm run coverage

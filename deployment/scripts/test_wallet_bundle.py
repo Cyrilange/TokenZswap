@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from wallet_bundle import CONTRACTS, bundle
+from wallet_bundle import CONTRACTS, bundle, verification_settings
 
 
 class BundleTests(unittest.TestCase):
@@ -31,3 +31,27 @@ class BundleTests(unittest.TestCase):
             amm.write_text('{"abi":[],"bytecode":{"object":"0x"}}')
             with self.assertRaisesRegex(ValueError, "AMM"):
                 bundle(root)
+
+    def test_verification_settings(self) -> None:
+        """Pin the five new contracts, reject mixed builds and omit existing SF2."""
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            for key, name in CONTRACTS.items():
+                if key == "tokenA":
+                    continue
+                artifact = root / "code/out" / f"{name}.sol" / f"{name}.json"
+                artifact.parent.mkdir(parents=True)
+                source = f"src/{name}.sol"
+                metadata = {
+                    "compiler": {"version": "0.8.35"},
+                    "settings": {"compilationTarget": {source: name}, "evmVersion": "osaka"},
+                    "sources": {source: {"keccak256": "hash"}},
+                }
+                artifact.write_text(json.dumps({"metadata": metadata}))
+            data = json.loads(verification_settings(root))
+            self.assertEqual(set(data["targets"]), set(CONTRACTS) - {"tokenA"})
+            self.assertEqual(data["sources"]["src/LPToken.sol"], "hash")
+            self.assertEqual(data["settings"], {"evmVersion": "osaka"})
+            artifact.write_text(artifact.read_text().replace("osaka", "paris"))
+            with self.assertRaisesRegex(ValueError, "matching compiler"):
+                verification_settings(root)

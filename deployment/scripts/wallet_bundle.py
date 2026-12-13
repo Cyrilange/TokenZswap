@@ -22,18 +22,42 @@ def bundle(root: Path) -> str:
     return json.dumps(contracts, sort_keys=True, separators=(",", ":")) + "\n"
 
 
+def verification_settings(root: Path) -> str:
+    """Pin compiler inputs and source hashes for the five new Sepolia contracts."""
+    sources = {}
+    targets = {}
+    config = None
+    for key, name in CONTRACTS.items():
+        if key == "tokenA":
+            continue
+        artifact = root / "code/out" / f"{name}.sol" / f"{name}.json"
+        metadata = json.loads(artifact.read_text())["metadata"]
+        settings = metadata["settings"]
+        targets[key] = settings.pop("compilationTarget")
+        current = {"compiler": metadata["compiler"]["version"], "settings": settings}
+        if config is not None and config != current:
+            raise ValueError("Verification requires matching compiler settings")
+        config = current
+        for path, source in metadata["sources"].items():
+            sources[path] = source["keccak256"]
+    return json.dumps({**config, "sources": sources, "targets": targets}, sort_keys=True, indent=2) + "\n"
+
+
 def main() -> None:
     """Regenerate the wallet bundle or reject a stale copy in CI."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
-    output = ROOT / "frontend/sepolia/contracts.json"
-    content = bundle(ROOT)
-    if args.check:
-        if output.read_text() != content:
-            raise SystemExit("Sepolia bundle differs from forge build. Run make wallet-bundle.")
-    else:
-        output.write_text(content)
+    outputs = {
+        ROOT / "frontend/sepolia/contracts.json": bundle(ROOT),
+        ROOT / "deployment/verification.json": verification_settings(ROOT),
+    }
+    for output, content in outputs.items():
+        if args.check:
+            if output.read_text() != content:
+                raise SystemExit(f"{output.name} differs from forge build. Run make wallet-bundle.")
+        else:
+            output.write_text(content)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-.PHONY: all deploy wallet-bundle sepolia-wallet build test test-contracts test-deployment test-frontend test-e2e bigtest test-gas clean fclean re install-forge install-deps up down chain-up chain-down frontend-up deploy-local deploy-sepolia up-sepolia ensure-local-deployment check-sepolia-wallet-rpc
+.PHONY: all check-etherscan verify-sepolia test-etherscan deploy wallet-bundle sepolia-wallet build test test-contracts test-deployment test-frontend test-e2e bigtest test-gas clean fclean re install-forge install-deps up down chain-up chain-down frontend-up deploy-local deploy-sepolia up-sepolia ensure-local-deployment check-sepolia-wallet-rpc
 
 FORGE ?= $(or $(shell command -v forge),$(HOME)/.foundry/bin/forge)
 CAST ?= $(or $(shell command -v cast),$(HOME)/.foundry/bin/cast)
@@ -49,10 +49,17 @@ deploy:
 	npm --prefix frontend ci --no-fund --no-audit
 	$(MAKE) sepolia-wallet
 
+check-etherscan verify-sepolia:
+	@test -d frontend/node_modules/ethers || npm --prefix frontend ci --no-fund --no-audit
+	node frontend/scripts/verify-sepolia.mjs $(if $(filter check-etherscan,$@),check,verify)
+
+test-etherscan:
+	node frontend/scripts/etherscan.test.mjs
+
 sepolia-wallet:
 	npm --prefix frontend run sepolia
 
-test: test-contracts test-deployment test-frontend
+test: test-contracts test-deployment test-frontend test-etherscan
 
 test-contracts: install-deps
 	cd $(CODE) && $(FORGE) test
