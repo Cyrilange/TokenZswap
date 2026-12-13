@@ -15,6 +15,7 @@ const [tokenB, nft, amm, faucet] = [0, 1, 2, 3].map((nonce) =>
 );
 const abis = new Map([
   [sf2, new Interface(contracts.tokenA.abi)],
+  [tokenB, new Interface(contracts.tokenB.abi)],
   [amm, new Interface(contracts.amm.abi)],
   [lp, new Interface(contracts.lp.abi)],
   [faucet, new Interface(contracts.sf2Faucet.abi)],
@@ -314,6 +315,70 @@ it('recovers a successful SF2 transfer wrapped by a MetaMask batch', async () =>
   expect(session.confirmed).toHaveLength(5);
   expect(session.pending).toBeUndefined();
   expect(hash).toMatch(/^0x/);
+});
+
+it('recovers a wallet batch that already seeded the pool at step seven', async () => {
+  const { wallet, state, session } = fixture();
+  for (let i = 0; i < 6; i++) {
+    await session.send(i);
+    await session.refresh();
+  }
+  await session.send(6);
+  state.reserve = parseEther('10000');
+  const request = wallet.request;
+  const transferA = abis
+    .get(sf2)!
+    .encodeEventLog(abis.get(sf2)!.getEvent('Transfer')!, [
+      owner,
+      amm,
+      parseEther('10000'),
+    ]);
+  const transferB = abis
+    .get(tokenB)!
+    .encodeEventLog(abis.get(tokenB)!.getEvent('Transfer')!, [
+      owner,
+      amm,
+      parseEther('10000'),
+    ]);
+  const mint = abis
+    .get(lp)!
+    .encodeEventLog(abis.get(lp)!.getEvent('Transfer')!, [
+      '0x0000000000000000000000000000000000000000',
+      owner,
+      parseEther('10000'),
+    ]);
+  const liquidity = abis
+    .get(amm)!
+    .encodeEventLog(abis.get(amm)!.getEvent('LiquidityAdded')!, [
+      owner,
+      parseEther('10000'),
+      parseEther('10000'),
+      parseEther('10000'),
+    ]);
+  wallet.request = async (args) => {
+    const result = await request(args);
+    if (args.method === 'eth_getTransactionByHash' && result)
+      return {
+        ...(result as object),
+        to: '0x00000000000000000000000000000000000000db',
+        input: '0x1234',
+      };
+    if (args.method === 'eth_getTransactionReceipt' && result)
+      return {
+        ...(result as object),
+        logs: [
+          { address: sf2, ...transferA },
+          { address: tokenB, ...transferB },
+          { address: lp, ...mint },
+          { address: amm, ...liquidity },
+        ],
+      };
+    return result;
+  };
+  await session.refresh();
+  expect(session.confirmed).toHaveLength(8);
+  expect(session.confirmed[6]).toBe(session.confirmed[7]);
+  expect(JSON.parse(localStorage.getItem(session.key)!)).toHaveLength(8);
 });
 
 it('keeps the session visible when a saved transaction needs recovery', async () => {

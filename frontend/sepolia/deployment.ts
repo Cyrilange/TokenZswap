@@ -151,19 +151,84 @@ async function verify(
         return false;
       }
     });
+  let bundledLiquidity = false;
+  if (index === 6 && BigInt(receipt.status) === 1n) {
+    const ammInterface = new Interface(contracts.amm.abi);
+    const tokenAInterface = new Interface(contracts.tokenA.abi);
+    const tokenBInterface = new Interface(contracts.tokenB.abi);
+    const [lpAddress] = await read(wallet, known, 'amm', 'lpToken');
+    let liquidityEvent = false;
+    let tokenATransfer = false;
+    let tokenBTransfer = false;
+    let lpMint = false;
+    for (const log of receipt.logs ?? []) {
+      try {
+        if (address(log.address) === known.amm) {
+          const parsed = ammInterface.parseLog({
+            topics: log.topics,
+            data: log.data,
+          });
+          if (parsed?.name === 'LiquidityAdded') {
+            const [provider, amountA, amountB, liquidity] = parsed.args;
+            liquidityEvent =
+              address(provider) === owner &&
+              amountA === reserve &&
+              amountB === reserve &&
+              liquidity === reserve;
+          }
+        } else if (address(log.address) === sf2) {
+          const parsed = tokenAInterface.parseLog({
+            topics: log.topics,
+            data: log.data,
+          });
+          tokenATransfer ||=
+            parsed?.name === 'Transfer' &&
+            address(parsed.args[0]) === owner &&
+            address(parsed.args[1]) === known.amm &&
+            parsed.args[2] === reserve;
+        } else if (address(log.address) === known.tokenB) {
+          const parsed = tokenBInterface.parseLog({
+            topics: log.topics,
+            data: log.data,
+          });
+          tokenBTransfer ||=
+            parsed?.name === 'Transfer' &&
+            address(parsed.args[0]) === owner &&
+            address(parsed.args[1]) === known.amm &&
+            parsed.args[2] === reserve;
+        } else if (address(log.address) === address(lpAddress)) {
+          const parsed = new Interface(contracts.lp.abi).parseLog({
+            topics: log.topics,
+            data: log.data,
+          });
+          lpMint ||=
+            parsed?.name === 'Transfer' &&
+            String(parsed.args[0]).toLowerCase() ===
+              '0x0000000000000000000000000000000000000000' &&
+            address(parsed.args[1]) === owner &&
+            parsed.args[2] === reserve;
+        }
+      } catch {
+        continue;
+      }
+    }
+    bundledLiquidity =
+      liquidityEvent && tokenATransfer && tokenBTransfer && lpMint;
+  }
   if (
     !tx ||
     tx.hash !== hash ||
     receipt.transactionHash !== hash ||
     tx.blockHash !== receipt.blockHash ||
     address(tx.from) !== owner ||
-    (!directCall && !bundledSf2Transfer) ||
+    (!directCall && !bundledSf2Transfer && !bundledLiquidity) ||
     BigInt(tx.value) !== 0n
   ) {
     throw new Error(
       'Transaction does not match the deployment plan. Stop and inspect the receipt.',
     );
   }
+  if (bundledLiquidity) return 2;
   if (index < creates.length && BigInt(receipt.status) === 1n) {
     const created = getCreateAddress({ from: owner, nonce: BigInt(tx.nonce) });
     if (
@@ -287,7 +352,14 @@ export class Session {
           throw new Error('Earlier receipt unavailable. Check your RPC.');
         break;
       }
-      await verify(this.wallet, this.owner, this.known, index, hash, receipt);
+      const covered = await verify(
+        this.wallet,
+        this.owner,
+        this.known,
+        index,
+        hash,
+        receipt,
+      );
       if (BigInt(receipt.status) !== 1n) {
         if (index + 1 === hashes.length) this.save();
         throw new Error(
@@ -295,7 +367,9 @@ export class Session {
         );
       }
       this.confirmed.push(hash);
+      if (covered === 2) this.confirmed.push(hash);
       this.pending = undefined;
+      if (covered === 2) this.save();
     }
     this.balance = (
       await read(this.wallet, this.known, 'tokenA', 'balanceOf', [this.owner])
