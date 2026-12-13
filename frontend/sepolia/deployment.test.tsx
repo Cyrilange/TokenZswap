@@ -317,13 +317,13 @@ it('recovers a successful SF2 transfer wrapped by a MetaMask batch', async () =>
   expect(hash).toMatch(/^0x/);
 });
 
-it('recovers a wallet batch that already seeded the pool at step seven', async () => {
+it('recovers a wallet batch that seeded the pool while the page waits at step eight', async () => {
   const { wallet, state, session } = fixture();
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 7; i++) {
     await session.send(i);
     await session.refresh();
   }
-  await session.send(6);
+  await session.send(7);
   state.reserve = parseEther('10000');
   const request = wallet.request;
   const transferA = abis
@@ -377,7 +377,7 @@ it('recovers a wallet batch that already seeded the pool at step seven', async (
   };
   await session.refresh();
   expect(session.confirmed).toHaveLength(8);
-  expect(session.confirmed[6]).toBe(session.confirmed[7]);
+  expect(session.confirmed[7]).toMatch(/^0x/);
   expect(JSON.parse(localStorage.getItem(session.key)!)).toHaveLength(8);
 });
 

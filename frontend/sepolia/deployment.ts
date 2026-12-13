@@ -152,7 +152,7 @@ async function verify(
       }
     });
   let bundledLiquidity = false;
-  if (index === 6 && BigInt(receipt.status) === 1n) {
+  if ((index === 6 || index === 7) && BigInt(receipt.status) === 1n) {
     const ammInterface = new Interface(contracts.amm.abi);
     const tokenAInterface = new Interface(contracts.tokenA.abi);
     const tokenBInterface = new Interface(contracts.tokenB.abi);
@@ -228,7 +228,7 @@ async function verify(
       'Transaction does not match the deployment plan. Stop and inspect the receipt.',
     );
   }
-  if (bundledLiquidity) return 2;
+  if (bundledLiquidity) return index === 6 ? 2 : 1;
   if (index < creates.length && BigInt(receipt.status) === 1n) {
     const created = getCreateAddress({ from: owner, nonce: BigInt(tx.nonce) });
     if (
