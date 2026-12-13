@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "build:sepolia": "vite build sepolia --config vite.config.ts",
+    "sepolia": "npm run build:sepolia && vite preview sepolia --host 127.0.0.1 --port 4174 --strictPort",
     "build": "npm run typecheck && vite build",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",

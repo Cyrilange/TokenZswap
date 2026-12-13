@@ -1,0 +1,33 @@
+"""Check which public fields are safe to ship to the wallet computer."""
+
+import json
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from wallet_bundle import CONTRACTS, bundle
+
+
+class BundleTests(unittest.TestCase):
+    """Use minimal temporary artifacts, independent of the last Forge build."""
+
+    def test_creation_code_and_abis_only(self) -> None:
+        """Only contracts created by MetaMask require deployable bytecode."""
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in CONTRACTS.values():
+                artifact = root / "code/out" / f"{name}.sol" / f"{name}.json"
+                artifact.parent.mkdir(parents=True)
+                artifact.write_text(json.dumps({
+                    "abi": [name], "bytecode": {"object": "0xabcd"}, "metadata": "unneeded"
+                }))
+            data = json.loads(bundle(root))
+            for key, name in CONTRACTS.items():
+                expected = {"abi": [name]}
+                if key in {"tokenB", "nft", "amm", "sf2Faucet"}:
+                    expected["bytecode"] = "0xabcd"
+                self.assertEqual(data[key], expected)
+            amm = root / "code/out/AMM.sol/AMM.json"
+            amm.write_text('{"abi":[],"bytecode":{"object":"0x"}}')
+            with self.assertRaisesRegex(ValueError, "AMM"):
+                bundle(root)

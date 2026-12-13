@@ -1,4 +1,4 @@
-.PHONY: all build test test-contracts test-deployment test-frontend test-e2e bigtest test-gas clean fclean re install-forge install-deps up down chain-up chain-down frontend-up deploy-local deploy-sepolia up-sepolia ensure-local-deployment check-sepolia-wallet-rpc
+.PHONY: all deploy wallet-bundle sepolia-wallet build test test-contracts test-deployment test-frontend test-e2e bigtest test-gas clean fclean re install-forge install-deps up down chain-up chain-down frontend-up deploy-local deploy-sepolia up-sepolia ensure-local-deployment check-sepolia-wallet-rpc
 
 FORGE ?= $(or $(shell command -v forge),$(HOME)/.foundry/bin/forge)
 CAST ?= $(or $(shell command -v cast),$(HOME)/.foundry/bin/cast)
@@ -40,6 +40,17 @@ install-deps: install-forge
 
 build: install-deps
 	cd $(CODE) && $(FORGE) build
+
+wallet-bundle: build
+	python3 -B deployment/scripts/wallet_bundle.py
+
+# Start the local MetaMask UI. Only the operator can confirm transactions.
+deploy:
+	npm --prefix frontend ci --no-fund --no-audit
+	$(MAKE) sepolia-wallet
+
+sepolia-wallet:
+	npm --prefix frontend run sepolia
 
 test: test-contracts test-deployment test-frontend
 

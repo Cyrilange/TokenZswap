@@ -4,3 +4,4 @@ dist
 playwright-report
 test-results
 public/deployment.json
+sepolia/dist

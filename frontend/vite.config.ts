@@ -15,10 +15,15 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
-    include: ['src/**/*.test.{ts,tsx}'],
+    include: ['src/**/*.test.{ts,tsx}', 'sepolia/*.test.{ts,tsx}'],
     coverage: {
-      include: ['src/**/*.{ts,tsx}'],
-      exclude: ['src/**/*.test.*', 'src/main.tsx'],
+      include: ['src/**/*.{ts,tsx}', 'sepolia/*.{ts,tsx}'],
+      exclude: [
+        'src/**/*.test.*',
+        'src/main.tsx',
+        'sepolia/*.test.*',
+        'sepolia/main.tsx',
+      ],
       thresholds: { lines: 90 },
     },
   },

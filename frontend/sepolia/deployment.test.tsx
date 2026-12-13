@@ -1,0 +1,302 @@
+import '@testing-library/jest-dom/vitest';
+import { cleanup, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, expect, it, vi } from 'vitest';
+import { Interface, getCreateAddress, parseEther, toBeHex } from 'ethers';
+import type { Wallet } from '../src/market';
+import { Session, sf2, steps } from './deployment';
+import { Deployer } from './Deployer';
+import contracts from './contracts.json';
+
+const owner = '0x0000000000000000000000000000000000000001';
+const lp = '0x0000000000000000000000000000000000000002';
+const [tokenB, nft, amm, faucet] = [0, 1, 2, 3].map((nonce) =>
+  getCreateAddress({ from: owner, nonce }),
+);
+const abis = new Map([
+  [sf2, new Interface(contracts.tokenA.abi)],
+  [amm, new Interface(contracts.amm.abi)],
+  [lp, new Interface(contracts.lp.abi)],
+  [faucet, new Interface(contracts.sf2Faucet.abi)],
+]);
+
+/** Emulate wallet responses with real ABI encoding, changeable network, receipts and balances. */
+function fixture() {
+  const state = {
+    chain: '0xaa36a7',
+    account: owner,
+    balance: parseEther('110000'),
+    gas: parseEther('1'),
+    pending: false,
+    fail: false,
+    reject: 0,
+    reserve: 0n,
+  };
+  const sent: {
+    data: string;
+    to?: string;
+    from: string;
+    value: string;
+    chainId: string;
+  }[] = [];
+  const wallet: Wallet & { isMetaMask: boolean } = {
+    isMetaMask: true,
+    request: async ({ method, params }) => {
+      const [arg] = (params as unknown[]) ?? [];
+      if (method === 'eth_accounts' || method === 'eth_requestAccounts')
+        return [state.account];
+      if (method === 'eth_chainId') return state.chain;
+      if (method === 'eth_getBalance') return toBeHex(state.gas);
+      if (method === 'eth_estimateGas') return '0x5208';
+      if (method === 'eth_gasPrice') return '0x2';
+      if (method === 'eth_call') {
+        const { to, data } = arg as { to: string; data: string };
+        const abi = abis.get(to)!;
+        const name = abi.parseTransaction({ data })!.name;
+        const values: Record<string, unknown[]> = {
+          getOwner: [owner],
+          balanceOf: [state.balance],
+          reserveA: [state.reserve],
+          lpToken: [lp],
+          tokenA: [sf2],
+          tokenB: [tokenB],
+          AMM: [amm],
+          token: [sf2],
+          listings: [owner, nft, 0n, parseEther('25'), tokenB, true],
+        };
+        return abi.encodeFunctionResult(name, values[name]);
+      }
+      if (method === 'eth_sendTransaction') {
+        if (state.reject)
+          throw Object.assign(new Error('Rejected'), { code: state.reject });
+        sent.push(arg as (typeof sent)[number]);
+        return toBeHex(sent.length, 32);
+      }
+      const i = Number(BigInt(String(arg))) - 1;
+      if (!sent[i]) return null;
+      if (method === 'eth_getTransactionReceipt')
+        return state.pending
+          ? null
+          : {
+              transactionHash: arg,
+              blockHash: '0xab',
+              status: state.fail ? '0x0' : '0x1',
+              contractAddress: state.fail
+                ? null
+                : ([tokenB, nft, amm, faucet][i] ?? null),
+            };
+      if (method === 'eth_getTransactionByHash')
+        return {
+          ...sent[i],
+          hash: arg,
+          input: sent[i].data,
+          nonce: toBeHex(i),
+          blockHash: '0xab',
+        };
+      throw Error(method);
+    },
+  };
+  return { state, sent, wallet, session: new Session(wallet, owner) };
+}
+
+/** Expose a controlled wallet and grant an exclusive test lock in jsdom. */
+function inject(wallet: Wallet) {
+  vi.stubGlobal('ethereum', wallet);
+  Object.defineProperty(navigator, 'locks', {
+    configurable: true,
+    value: {
+      request: async (
+        _: string,
+        _opts: object,
+        handler: (lock: object) => Promise<void>,
+      ) => handler({}),
+    },
+  });
+}
+
+afterEach(() => {
+  Reflect.deleteProperty(navigator, 'locks');
+  vi.restoreAllMocks();
+  cleanup();
+  localStorage.clear();
+  vi.unstubAllGlobals();
+});
+
+it('binds to Sepolia and its owner, rejecting account changes and insufficient funding before any send', async () => {
+  const { session, state, sent, wallet } = fixture();
+  state.chain = '0x1';
+  await expect(session.send(0)).rejects.toThrow('Sepolia');
+  state.chain = '0xaa36a7';
+  state.account = lp;
+  await expect(session.send(0)).rejects.toThrow('same SF2 owner');
+  await expect(new Session(wallet, lp).refresh()).rejects.toThrow(
+    'owner account',
+  );
+  state.account = owner;
+  state.balance = 1n;
+  await expect(session.send(0)).rejects.toThrow('110,000');
+  state.balance = parseEther('110000');
+  state.gas = 0n;
+  await expect(session.send(0)).rejects.toThrow('needs Sepolia ETH');
+  state.gas = 1n;
+  await expect(session.send(0)).rejects.toThrow('estimated gas');
+  expect(sent).toHaveLength(0);
+});
+
+it('blocks replay and validates the original transaction when restoring progress', async () => {
+  const { wallet, state, session, sent } = fixture();
+  await session.send(0);
+  state.pending = true;
+  const restored = new Session(wallet, owner);
+  await expect(restored.send(0)).rejects.toThrow('progress');
+  await expect(restored.recover('')).rejects.toThrow('cannot be cleared');
+  state.pending = false;
+  sent[0].data = '0x1234';
+  await expect(restored.refresh()).rejects.toThrow('does not match');
+  expect(sent).toHaveLength(1);
+});
+
+it('distinguishes rejection, ambiguous wallet failures, recovery and a failed creation', async () => {
+  const { session, state, wallet } = fixture();
+  state.reject = 4001;
+  await expect(session.send(0)).rejects.toThrow();
+  expect(session.pending).toBeUndefined();
+  state.reject = -32603;
+  await expect(session.send(0)).rejects.toThrow();
+  expect(session.pending).toBe('signing');
+  await expect(session.recover('bad')).rejects.toThrow('hash');
+  await expect(session.recover(toBeHex(99, 32))).rejects.toThrow(
+    'not available',
+  );
+  await session.recover('');
+  state.reject = 0;
+  await session.send(0);
+  const hash = session.pending!;
+  localStorage.setItem(session.key, '["signing"]');
+  const restored = new Session(wallet, owner);
+  await restored.refresh();
+  await restored.recover(hash);
+  state.fail = true;
+  await expect(restored.refresh()).rejects.toThrow('reverted');
+  expect(restored.confirmed).toHaveLength(0);
+  expect(restored.pending).toBeUndefined();
+});
+
+it('follows all eleven steps, checks spending limits and exports only the confirmed deployment', async () => {
+  const { session, state, sent, wallet } = fixture();
+  for (let i = 0; i < steps.length; i++) {
+    if (i === 5) {
+      state.balance = 1n;
+      await expect(session.send(i)).rejects.toThrow('10,000');
+      state.balance = parseEther('10000');
+    }
+    if (i === 7) {
+      state.reserve = 1n;
+      await expect(session.send(i)).rejects.toThrow('already seeded');
+      state.reserve = 0n;
+    }
+    if (i === 8) state.balance = 0n;
+    await session.send(i);
+    expect(session.deployment).toBeUndefined();
+    await session.refresh();
+  }
+  expect(sent).toHaveLength(11);
+  expect(
+    sent.every(
+      (t) => t.value === '0x0' && t.chainId === '0xaa36a7' && t.from === owner,
+    ),
+  ).toBe(true);
+  expect(sent.map((t) => t.to)).toEqual([
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    sf2,
+    sf2,
+    tokenB,
+    amm,
+    nft,
+    nft,
+    amm,
+  ]);
+  expect(sent[4].data).toEqual(
+    abis
+      .get(sf2)!
+      .encodeFunctionData('transfer', [faucet, parseEther('100000')]),
+  );
+  expect(sent[5].data).toEqual(
+    abis.get(sf2)!.encodeFunctionData('approve', [amm, parseEther('10000')]),
+  );
+  expect(session.deployment).toMatchObject({
+    chainId: 11155111,
+    lp: { address: lp },
+    amm: { address: amm },
+    sf2Faucet: { address: faucet },
+    tokenA: { address: sf2 },
+  });
+  await expect(session.send(11)).rejects.toThrow('progress');
+  const restored = new Session(wallet, owner);
+  await restored.refresh();
+  expect(restored.deployment).toEqual(session.deployment);
+  localStorage.clear();
+  await expect(restored.refresh()).rejects.toThrow('Inconsistent');
+});
+
+it('connects without sending and advances only on a confirmed MetaMask receipt', async () => {
+  const { wallet, sent } = fixture();
+  inject(wallet);
+  const user = userEvent.setup();
+  render(<Deployer />);
+  await user.click(screen.getByText('Connect wallet'));
+  await user.click(await screen.findByRole('button', { name: 'MetaMask' }));
+  const first = await screen.findByText('Review step 1 in MetaMask');
+  expect(sent).toHaveLength(0);
+  await user.click(first);
+  expect(await screen.findByText(/Waiting for confirmation/)).toBeVisible();
+  await user.click(screen.getByText('Refresh status'));
+  expect(await screen.findByText('Review step 2 in MetaMask')).toBeVisible();
+  expect(sent).toHaveLength(1);
+});
+
+it('requires Sepolia before connecting and verifies a recovered transaction from the wallet', async () => {
+  const { wallet, state, session, sent } = fixture();
+  await session.send(0);
+  localStorage.setItem(session.key, '["signing"]');
+  inject(wallet);
+  const user = userEvent.setup();
+  render(<Deployer />);
+  state.chain = '0x1';
+  await user.click(screen.getByText('Connect wallet'));
+  await user.click(await screen.findByRole('button', { name: 'MetaMask' }));
+  expect(await screen.findByText(/Select Ethereum Sepolia/)).toBeVisible();
+  state.chain = '0xaa36a7';
+  await user.click(screen.getByText('Connect wallet'));
+  await user.click(await screen.findByRole('button', { name: 'MetaMask' }));
+  await user.click(await screen.findByText(/Recover a confirmed/));
+  await user.type(
+    screen.getByLabelText('Confirmed transaction hash'),
+    toBeHex(1, 32),
+  );
+  await user.click(screen.getByText('Verify receipt'));
+  expect(await screen.findByText('Review step 2 in MetaMask')).toBeVisible();
+  expect(sent).toHaveLength(1);
+});
+
+it('clears only an explicitly dismissed signature with no hash', async () => {
+  const { wallet, session, sent } = fixture();
+  inject(wallet);
+  localStorage.setItem(session.key, '["signing"]');
+  vi.spyOn(window, 'confirm')
+    .mockReturnValueOnce(false)
+    .mockReturnValueOnce(true);
+  const user = userEvent.setup();
+  render(<Deployer />);
+  await user.click(screen.getByText('Connect wallet'));
+  await user.click(await screen.findByRole('button', { name: 'MetaMask' }));
+  await user.click(await screen.findByText(/Recover a confirmed/));
+  await user.click(screen.getByText('No transaction was sent'));
+  expect(localStorage.getItem(session.key)).toContain('signing');
+  await user.click(screen.getByText('No transaction was sent'));
+  expect(await screen.findByText('Review step 1 in MetaMask')).toBeVisible();
+  expect(sent).toHaveLength(0);
+});

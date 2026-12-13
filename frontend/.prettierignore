@@ -7,3 +7,5 @@ public/deployment.json
 package-lock.json
 nginx.conf
 Dockerfile
+sepolia/contracts.json
+sepolia/dist

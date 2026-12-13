@@ -4,7 +4,7 @@ TokenZswap is a decentralized exchange for **SocialFii42 (SF2)** and **Test Toke
 
 This is an educational 42 project for test assets. The local Anvil deployment includes a funded pool, two token faucets and an NFT in escrow. **The public TokenZswap deployment is pending.** The original [Tokenizer SF2 contract](https://sepolia.etherscan.io/token/0x88198937b1ec5338daae2dfdb30e5b45bd525c82) already exists on Ethereum Sepolia.
 
-[Quick start](#quick-start) · [Evaluation walkthrough](#evaluation-walkthrough) · [Contracts](#how-the-exchange-works) · [Tests](#tests-and-quality-checks) · [Sepolia](#ethereum-sepolia) · [Requirements](documentation/requirements.md)
+[Quick start](#quick-start) · [Evaluation walkthrough](#evaluation-walkthrough) · [Contracts](#how-the-exchange-works) · [Tests](#tests-and-quality-checks) · [Live Sepolia demo](#deploy-from-another-computer-with-metamask) · [Requirements](documentation/requirements.md)
 
 ![Anvil swap preview for 100 SF2 with both pool reserves visible](documentation/screenshots/swap.png)
 
@@ -126,6 +126,74 @@ For custom ports, use `FRONTEND_URL=http://127.0.0.1:18581 ANVIL_RPC_URL=http://
 ## Ethereum Sepolia
 
 The target public network is Ethereum Sepolia, chain ID `11155111`. The script reuses the [original SF2 token](https://sepolia.etherscan.io/token/0x88198937b1ec5338daae2dfdb30e5b45bd525c82) at `0x88198937B1eC5338dAae2dFDb30E5B45Bd525c82`. It checks the symbol and decimals. The deploying wallet needs **110,000 existing SF2** for the pool and faucet, plus Sepolia ETH for gas. No SF2 mint is requested. TKB, the AMM, TZLP, the NFT collection and the SF2 distributor receive new addresses.
+
+### Deploy from another computer with MetaMask
+
+Use one deployment method per pool. This browser workflow uses the same four contract creation bytecodes and seven calls as the Forge script. It runs locally on the computer with your test wallet. It needs Node.js 22.22.0, npm and an injected MetaMask extension. No Foundry installation, private key export, RPC credentials or Docker daemon is required on that computer.
+
+#### 1. Prepare for a live evaluation
+
+If the pool is already deployed, skip to step 4 with your saved `deployment.json`. A new deployment consumes another 110,000 SF2 and creates a different exchange. For a rehearsal with disposable assets, use the [local walkthrough](#evaluation-walkthrough).
+
+Use a trusted computer with internet access and your dedicated Sepolia test wallet. You can show the exchange on a school computer using only the public manifest. Keep the deployer wallet on your own device. Check that the SF2 owner has 110,000 SF2 and enough Sepolia ETH for 11 transactions. Evaluators need their own Sepolia ETH.
+
+For a fresh checkout, run:
+
+```sh
+git clone https://github.com/Cyrilange/TokenZswap.git
+cd TokenZswap
+```
+
+For an existing checkout, open the repository root on `main` and run `git pull --ff-only` before starting.
+
+#### 2. Start the deployment page
+
+```sh
+node --version
+npm --version
+make deploy
+```
+
+GNU Make installs the locked frontend dependencies, builds the deployment page and serves it on loopback. **Starting the server sends no transaction.** Leave the terminal running. If GNU Make is unavailable, including in a standard Windows PowerShell session, use these equivalent commands from the repository root:
+
+```sh
+npm --prefix frontend ci --no-fund --no-audit
+npm --prefix frontend run sepolia
+```
+
+Open **[http://127.0.0.1:4174/](http://127.0.0.1:4174/)** in the regular browser profile with MetaMask. Select Ethereum Sepolia (`11155111`) and the SF2 owner account. Click **Connect wallet**, then **MetaMask**. Check the displayed account, balances and SF2 contract against the details above. No transaction prompt is expected yet.
+
+#### 3. Confirm the 11 transactions
+
+Click **Review step 1 in MetaMask**. Check each request against this table before confirming. Wait for the confirmation counter to advance before requesting the next step. Click the transaction hash to show its receipt on Sepolia Etherscan.
+
+| Steps | Request | What to check |
+| --- | --- | --- |
+| 1–4 | Create TKB, the demo collection, AMM and SF2 distributor | Each request deploys a new contract. The AMM creates its own LP token. |
+| 5 | Fund the distributor | Transfer exactly 100,000 SF2 to the address confirmed in step 4. |
+| 6–7 | Authorize the AMM | Approve exactly 10,000 SF2 and 10,000 TKB for the AMM from step 3. |
+| 8 | Seed the pool | Deposit 10,000 of each token in exchange for 10,000 TZLP. |
+| 9–11 | Create, approve and list NFT #0 | Mint to the owner, approve escrow for this NFT alone and list it for 25 TKB. |
+
+Every **Review step** button requests one public transaction. Check the network and amounts in MetaMask. All requests send zero native ETH and require test ETH for fees. Never enter a seed phrase or key into the page. A partial deployment persists on-chain. To resume, reconnect from the same browser profile. The page saves public hashes and a pending-signature marker in local storage and verifies transaction inputs and receipts on reload. If a wallet request was interrupted or replaced, use the recovery panel with the confirmed hash from MetaMask activity. Only clear a signature request after checking that no transaction was submitted. Do not retry from a new profile or run a second deployment in parallel.
+
+If the server stops, run `make sepolia-wallet` with the existing dependencies and reopen the exact same URL. Keep port 4174 free. Switching from `127.0.0.1` to `localhost` changes the browser storage origin.
+
+#### 4. Open the exchange and demonstrate the result
+
+After **Deployment verified**, click **Download deployment.json**. Keep a backup for future evaluations. Stop the wizard with Ctrl+C. Copy the downloaded file to `frontend/public/deployment.json`, creating the directory if needed. If you moved to a fresh checkout, run `npm --prefix frontend ci` there first. From the repository root, run:
+
+```sh
+npm --prefix frontend run dev -- --host 127.0.0.1
+```
+
+Open the URL printed by Vite. Check `/deployment.json` on that server against your saved addresses and chain ID. Connect a separate test account on Sepolia. Before any trades, show the 10,000 SF2 / 10,000 TKB pool and NFT #0 listed for 25 TKB. Claim SF2 and TKB, perform a small swap and show the updated reserves and transaction receipt. Public state can change between demos.
+
+Avoid `make up` here because it selects Anvil and can replace the active manifest. The Foundry commands below use a separate broadcast record that the browser does not create.
+
+The wallet app is built separately from the exchange. Its [public bundle](frontend/sepolia/contracts.json) is generated by `make wallet-bundle` on a Foundry workstation. After contract changes, rebuild it with the pinned compiler. CI checks the file against the build using `python3 -B deployment/scripts/wallet_bundle.py --check`. The two React bootstrap files are excluded from Vitest coverage and exercised in Chromium. The [wallet tests](frontend/sepolia/deployment.test.tsx) use controlled providers and never request real signatures.
+
+### Deploy with a Foundry keystore
 
 The following commands are for an authorized public testnet deployment only. Import a dedicated test signer into the encrypted Foundry keystore interactively. Set `SEPOLIA_RPC_URL` privately in the shell. Keep credentials out of Git and browser configuration.
 
