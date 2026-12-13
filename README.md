@@ -23,11 +23,11 @@ make up
 
 Open **[http://127.0.0.1:8080](http://127.0.0.1:8080)**. The local setup needs no private key, hosted RPC, database or API account. Docker must be accessible to your user. On a workstation with standalone Compose supporting file format 3.8, use `make up COMPOSE='docker-compose -f deployment/compose.yaml'` and pass the same override to `make down`.
 
-| Local setting | Default | Purpose |
-| --- | --- | --- |
-| `FRONTEND_PORT` | `8080` | Nginx HTTP port on loopback |
-| `ANVIL_PORT` | `8545` | Anvil RPC port on loopback |
-| `LOCAL_RPC_URL` | `http://127.0.0.1:8545` | Used by Forge and Cast, follows `ANVIL_PORT` |
+| Local setting    | Default                 | Purpose                                                         |
+| ---------------- | ----------------------- | --------------------------------------------------------------- |
+| `FRONTEND_PORT`  | `8080`                  | Nginx HTTP port on loopback                                     |
+| `ANVIL_PORT`     | `8545`                  | Anvil RPC port on loopback                                      |
+| `LOCAL_RPC_URL`  | `http://127.0.0.1:8545` | Used by Forge and Cast, follows `ANVIL_PORT`                    |
 | `WALLET_RPC_URL` | `http://127.0.0.1:8545` | Public wallet RPC in the browser manifest, follows `ANVIL_PORT` |
 
 If ports are occupied, run `make up FRONTEND_PORT=18581 ANVIL_PORT=18546`. Keep the same ports in your wallet and test URLs. Use disposable accounts only. Anvil exposes unlocked development accounts and must stay on loopback.
@@ -177,13 +177,13 @@ Open **[http://127.0.0.1:4174/](http://127.0.0.1:4174/)** in the regular browser
 
 Click **Review step 1 in MetaMask**. Check each request against this table before confirming. Wait for the confirmation counter to advance before requesting the next step. Click the transaction hash to show its receipt on Sepolia Etherscan.
 
-| Steps | Request | What to check |
-| --- | --- | --- |
-| 1–4 | Create TKB, the demo collection, AMM and SF2 distributor | Each request deploys a new contract. The AMM creates its own LP token. |
-| 5 | Fund the distributor | Transfer exactly 100,000 SF2 to the address confirmed in step 4. |
-| 6–7 | Authorize the AMM | Approve exactly 10,000 SF2 and 10,000 TKB for the AMM from step 3. |
-| 8 | Seed the pool | Deposit 10,000 of each token in exchange for 10,000 TZLP. |
-| 9–11 | Create, approve and list NFT #0 | Mint to the owner, approve escrow for this NFT alone and list it for 25 TKB. |
+| Steps | Request                                                  | What to check                                                                |
+| ----- | -------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| 1–4   | Create TKB, the demo collection, AMM and SF2 distributor | Each request deploys a new contract. The AMM creates its own LP token.       |
+| 5     | Fund the distributor                                     | Transfer exactly 100,000 SF2 to the address confirmed in step 4.             |
+| 6–7   | Authorize the AMM                                        | Approve exactly 10,000 SF2 and 10,000 TKB for the AMM from step 3.           |
+| 8     | Seed the pool                                            | Deposit 10,000 of each token in exchange for 10,000 TZLP.                    |
+| 9–11  | Create, approve and list NFT #0                          | Mint to the owner, approve escrow for this NFT alone and list it for 25 TKB. |
 
 Every **Review step** button requests one public transaction. Check the network and amounts in MetaMask. All requests send zero native ETH and require test ETH for fees. Never enter a seed phrase or key into the page. A partial deployment persists on-chain. To resume, reconnect from the same browser profile. The page saves public hashes and a pending-signature marker in local storage and verifies transaction inputs and receipts on reload. If a wallet request was interrupted or replaced, use the recovery panel with the confirmed hash from MetaMask activity. Only clear a signature request after checking that no transaction was submitted. Do not retry from a new profile or run a second deployment in parallel.
 
@@ -230,12 +230,26 @@ make up-sepolia
 
 ## Troubleshooting and limitations
 
-| Symptom | Action |
-| --- | --- |
-| Wallet is missing or access is denied | Enable the extension for this site, choose **Check again**, or use **Renew wallet access** after error 4100. |
+| Symptom                                    | Action                                                                                                                                                                         |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Wallet is missing or access is denied      | Enable the extension for this site, choose **Check again**, or use **Renew wallet access** after error 4100.                                                                   |
 | Wallet shows the wrong chain or stale data | Check the RPC and chain ID against `/deployment.json`. Reload after changing deployments. Use a fresh disposable account if a reset chain conflicts with cached wallet nonces. |
-| The SF2 faucet is empty | Transfer existing SF2 directly to the **sf2Faucet** address from the manifest. The initial inventory covers 100 claims. |
-| The demo listing is gone | The first buyer can relist it. For a fresh local exercise, deploy again and reload. |
-| A small trade or withdrawal reverts | A result rounded down to zero is rejected. Try a larger amount and check reserves, approvals and balances. |
+| The SF2 faucet is empty                    | Transfer existing SF2 directly to the **sf2Faucet** address from the manifest. The initial inventory covers 100 claims.                                                        |
+| The demo listing is gone                   | The first buyer can relist it. For a fresh local exercise, deploy again and reload.                                                                                            |
+| A small trade or withdrawal reverts        | A result rounded down to zero is rejected. Try a larger amount and check reserves, approvals and balances.                                                                     |
 
 Swaps have no minimum output or deadline. Quoted output can change before inclusion. Fee-on-transfer and rebasing tokens are unsupported. Verify collection addresses before buying. Direct transfers to the AMM can strand assets. The contracts have not been independently audited. Use test assets only.
+
+## Vercel hosting and CI/CD
+
+The frontend is a Vite static site. [The Sepolia manifest](frontend/public/deployment.json) contains public contract addresses and ABIs. It contains no API key. The frontend connects to the user's injected wallet and the public Sepolia RPC.
+
+Create a Vercel project linked to this GitHub repository and set its root directory to `frontend`. Keep the framework preset as Vite. Add these GitHub Actions repository secrets under **Settings → Secrets and variables → Actions**:
+
+| Secret              | Where to find it                                     |
+| ------------------- | ---------------------------------------------------- |
+| `VERCEL_TOKEN`      | Create a deployment token in Vercel account settings |
+| `VERCEL_ORG_ID`     | Vercel team or account ID from project settings      |
+| `VERCEL_PROJECT_ID` | Project ID from project settings                     |
+
+Once these secrets are configured, pushes to `main` run formatting, lint, type checks, tests, and a production build before deploying to the Vercel production domain. Pushes to `preview/*` and pull requests from branches in this repository create preview deployments. Pull requests from forks do not receive Vercel credentials. The workflow pins Vercel CLI to version `69.1.0` and uses Vercel's prebuilt deployment flow. No Etherscan or wallet credentials are needed by the hosted site.
