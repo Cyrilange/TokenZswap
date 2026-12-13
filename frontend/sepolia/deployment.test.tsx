@@ -17,6 +17,7 @@ const abis = new Map([
   [sf2, new Interface(contracts.tokenA.abi)],
   [tokenB, new Interface(contracts.tokenB.abi)],
   [amm, new Interface(contracts.amm.abi)],
+  [nft, new Interface(contracts.nft.abi)],
   [lp, new Interface(contracts.lp.abi)],
   [faucet, new Interface(contracts.sf2Faucet.abi)],
 ]);
@@ -379,6 +380,50 @@ it('recovers a wallet batch that seeded the pool while the page waits at step ei
   expect(session.confirmed).toHaveLength(8);
   expect(session.confirmed[7]).toMatch(/^0x/);
   expect(JSON.parse(localStorage.getItem(session.key)!)).toHaveLength(8);
+});
+
+it('recovers a MetaMask batch that escrowed and listed NFT zero', async () => {
+  const { wallet, session } = fixture();
+  for (let i = 0; i < 10; i++) {
+    await session.send(i);
+    await session.refresh();
+  }
+  await session.send(10);
+  const request = wallet.request;
+  const escrow = abis
+    .get(nft)!
+    .encodeEventLog(abis.get(nft)!.getEvent('Transfer')!, [owner, amm, 0n]);
+  const listed = abis
+    .get(amm)!
+    .encodeEventLog(abis.get(amm)!.getEvent('NFTListed')!, [
+      0n,
+      owner,
+      nft,
+      0n,
+      tokenB,
+      parseEther('25'),
+    ]);
+  wallet.request = async (args) => {
+    const result = await request(args);
+    if (args.method === 'eth_getTransactionByHash' && result)
+      return {
+        ...(result as object),
+        to: '0x00000000000000000000000000000000000000db',
+        input: '0x1234',
+      };
+    if (args.method === 'eth_getTransactionReceipt' && result)
+      return {
+        ...(result as object),
+        logs: [
+          { address: nft, ...escrow },
+          { address: amm, ...listed },
+        ],
+      };
+    return result;
+  };
+  await session.refresh();
+  expect(session.confirmed).toHaveLength(11);
+  expect(session.pending).toBeUndefined();
 });
 
 it('keeps the session visible when a saved transaction needs recovery', async () => {

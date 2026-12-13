@@ -215,13 +215,56 @@ async function verify(
     bundledLiquidity =
       liquidityEvent && tokenATransfer && tokenBTransfer && lpMint;
   }
+  let bundledListing = false;
+  if (index === 10 && BigInt(receipt.status) === 1n) {
+    const ammInterface = new Interface(contracts.amm.abi);
+    const nftInterface = new Interface(contracts.nft.abi);
+    let listingEvent = false;
+    let escrowTransfer = false;
+    for (const log of receipt.logs ?? []) {
+      try {
+        if (address(log.address) === known.amm) {
+          const parsed = ammInterface.parseLog({
+            topics: log.topics,
+            data: log.data,
+          });
+          if (parsed?.name === 'NFTListed') {
+            const [, seller, nftContract, tokenId, paymentToken, price] =
+              parsed.args;
+            listingEvent =
+              address(seller) === owner &&
+              address(nftContract) === known.nft &&
+              tokenId === 0n &&
+              address(paymentToken) === known.tokenB &&
+              price === parseEther('25');
+          }
+        } else if (address(log.address) === known.nft) {
+          const parsed = nftInterface.parseLog({
+            topics: log.topics,
+            data: log.data,
+          });
+          escrowTransfer ||=
+            parsed?.name === 'Transfer' &&
+            address(parsed.args[0]) === owner &&
+            address(parsed.args[1]) === known.amm &&
+            parsed.args[2] === 0n;
+        }
+      } catch {
+        continue;
+      }
+    }
+    bundledListing = listingEvent && escrowTransfer;
+  }
   if (
     !tx ||
     tx.hash !== hash ||
     receipt.transactionHash !== hash ||
     tx.blockHash !== receipt.blockHash ||
     address(tx.from) !== owner ||
-    (!directCall && !bundledSf2Transfer && !bundledLiquidity) ||
+    (!directCall &&
+      !bundledSf2Transfer &&
+      !bundledLiquidity &&
+      !bundledListing) ||
     BigInt(tx.value) !== 0n
   ) {
     throw new Error(
@@ -229,6 +272,7 @@ async function verify(
     );
   }
   if (bundledLiquidity) return index === 6 ? 2 : 1;
+  if (bundledListing) return 1;
   if (index < creates.length && BigInt(receipt.status) === 1n) {
     const created = getCreateAddress({ from: owner, nonce: BigInt(tx.nonce) });
     if (
