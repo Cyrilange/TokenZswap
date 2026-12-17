@@ -22,13 +22,13 @@ React and Material UI render the exchange. [The market service](frontend/src/mar
 
 ## School demo on Sepolia
 
-Start in the repository root with GNU Make, Python 3.10+ and permission to use Docker.
+Start in the repository root with GNU Make and permission to use Docker with Compose.
 
 ```sh
 make demo
 ```
 
-The Makefile detects `docker compose` or standalone `docker-compose` supporting format 3.8. No sudo, Foundry, local Node.js or deployment credentials are needed. Allow network access for the image build and Sepolia.
+The Makefile detects `docker compose` or standalone `docker-compose` supporting format 3.4. The version field is retained for standalone Compose. Recent Compose versions may warn that they ignore it. No sudo, host Python, Foundry, Node.js or deployment credentials are needed. Allow network access for the image build and Sepolia.
 
 Open [the exchange](http://127.0.0.1:8080) after the startup check succeeds. Confirm **Ethereum Sepolia** (11155111), connect a test wallet and approve the network switch if prompted. Bring Sepolia ETH for gas, including the first token claims. Use **Claim SF2** and **Claim TKB** to obtain test assets. Each faucet allows one claim of 1,000 tokens per address every three minutes. SF2 distribution depends on the remaining stock. Pool balances, faucet inventory and listings are shared and can change.
 
@@ -61,13 +61,12 @@ Both reserves use 18 decimal places. For example, `10000000000000000000000` repr
 
 ## Quick start
 
-Run commands from the repository root in a Linux or WSL shell. You need Git, GNU Make, Python 3.10+, Docker with Compose, and [Foundry](https://getfoundry.sh/) on the host. The tested toolchain uses Foundry 1.7.1 and Solidity 0.8.35. Foundry downloads the compiler on first use. OpenZeppelin and forge-std are included under `code/lib/`. The frontend runs in Docker. Use Node.js for frontend development, tests, the deployment wizard and Etherscan tooling.
+Run commands from the repository root in a Linux or WSL shell. You need Git, GNU Make and Docker with Compose. Run `docker info` as your regular user to check daemon access. If the machine denies access, use a Docker-enabled workstation. The first build requires internet access. Docker runs Node.js 22.22.0, Foundry 1.7.1, Solidity 0.8.35 and Python 3.12.12. OpenZeppelin and forge-std are included under `code/lib/`.
 
 ```sh
 git clone https://github.com/Cyrilange/TokenZswap.git
 cd TokenZswap
-forge --version
-cast --version
+docker info
 docker compose version || docker-compose version
 make up
 ```
@@ -78,7 +77,7 @@ Open **[http://127.0.0.1:8080](http://127.0.0.1:8080)**. The local setup needs n
 | ---------------- | ----------------------- | --------------------------------------------------------------- |
 | `FRONTEND_PORT`  | `8080`                  | Nginx HTTP port on loopback                                     |
 | `ANVIL_PORT`     | `8545`                  | Anvil RPC port on loopback                                      |
-| `LOCAL_RPC_URL`  | `http://127.0.0.1:8545` | Used by Forge and Cast, follows `ANVIL_PORT`                    |
+| `LOCAL_RPC_URL`  | `http://127.0.0.1:8545` | Container loopback. Setting this explicitly selects host Foundry and Python for a custom local RPC.                    |
 | `WALLET_RPC_URL` | `http://127.0.0.1:8545` | Public wallet RPC in the browser manifest, follows `ANVIL_PORT` |
 
 If ports are occupied, run `make up FRONTEND_PORT=18581 ANVIL_PORT=18546`. Keep the same ports in your wallet and test URLs. Use disposable accounts only. Anvil exposes unlocked development accounts and must stay on loopback.
@@ -88,9 +87,9 @@ If ports are occupied, run `make up FRONTEND_PORT=18581 ANVIL_PORT=18546`. Keep 
 1. Compose starts Anvil. Make checks chain ID `31337` before local deployment.
 2. [The Foundry script](code/script/DeployTokenZswap.s.sol) deploys the original SF2 code locally, creates TKB, the demo NFT collection, the AMM and the SF2 faucet. The AMM creates its own LP token.
 3. The deployer funds the separate distributor with 100,000 SF2, deposits 10,000 SF2 and 10,000 TKB for 10,000 TZLP and lists NFT #0 for 25 TKB.
-4. [The exporter](deployment/scripts/export_frontend.py) checks transaction receipts and writes chain ID, RPC URL, addresses and ABIs to `frontend/public/deployment.json`. Nginx serves this generated file without caching it. React uses ethers.js to read the contracts and request signatures from the selected wallet.
+4. [The exporter](deployment/scripts/export_frontend.py) checks transaction receipts in the chain container. Make copies the validated chain ID, RPC URL, addresses and ABIs to `frontend/public/deployment.json`. Nginx serves this generated file without caching it. React uses ethers.js to read the contracts and request signatures from the selected wallet.
 
-`make up` can reuse a live deployment. `make deploy-local` creates a fresh set of contracts on a running Anvil node and updates the manifest. Reload the page afterward. `make down` stops both services and discards the in-memory local chain.
+`make up` can reuse a live deployment. `make deploy-local` creates a fresh set of contracts on a running Anvil node and updates the manifest. Reload the page afterward. `make down` stops all project services and discards the in-memory local chain.
 
 ## Evaluation walkthrough
 
@@ -123,7 +122,7 @@ The same [AMM contract](code/src/AMM.sol) holds the NFT in escrow and enforces t
 
 ### Verify the result independently
 
-Use the addresses from the active deployment. These read-only commands work after `make up` with the default ports.
+The following optional checks use host Python and Cast after `make up` with the default ports.
 
 ```sh
 export ETH_RPC_URL=http://127.0.0.1:8545
@@ -171,7 +170,7 @@ Each request covers up to 2,000 blocks. **Older blocks**, **Newer blocks** and *
 
 ## Tests and quality checks
 
-Use Node.js 22.22.0 to match CI. Run the following from the root.
+For the developer test suite, use Node.js 22.22.0, Python 3.10+ and Foundry 1.7.1 to match CI. Run the following from the root.
 
 ```sh
 npm --prefix frontend ci
@@ -207,7 +206,7 @@ The target public network is Ethereum Sepolia, chain ID `11155111`. The script r
 
 ### Deploy from another computer with MetaMask
 
-Use one deployment method per pool. This browser workflow uses the same four contract creation bytecodes and seven calls as the Forge script. It runs locally on the computer with your test wallet. It needs Node.js 22.22.0, npm and an injected MetaMask extension. No Foundry installation, private key export, RPC credentials or Docker daemon is required on that computer.
+Use one deployment method per pool. This browser workflow uses the same four contract creation bytecodes and seven calls as the Forge script. It runs locally on the computer with your test wallet. It needs Docker with Compose, GNU Make and an injected MetaMask extension. No host Node.js, npm, Foundry, private key export or RPC credentials are required.
 
 #### 1. Prepare for a live evaluation
 
@@ -222,9 +221,9 @@ git clone https://github.com/Cyrilange/TokenZswap.git
 cd TokenZswap
 ```
 
-For an existing checkout, open the repository root on `main` and run `git pull --ff-only` before starting.
+For an existing checkout, run `git pull --ff-only` on the intended deployment branch. Check that the selected revision contains the two-argument swap functions and the matching wallet bundle.
 
-#### Check Etherscan before deploying
+#### Optional Etherscan check before deploying
 
 Use Node.js 22.22.0 on a trusted computer. Create `.env` next to the root `Makefile` using [.env.example](.env.example) as a template. Set `ETHERSCAN_API_KEY` to your own [Etherscan API key](https://etherscan.io/myapikey). Keep this file local. Never prefix the key with `VITE_`, put it in a frontend file or add wallet secrets. An exported `ETHERSCAN_API_KEY` takes precedence.
 
@@ -237,12 +236,12 @@ Expect **Sepolia API access and local source hashes checked.** This command chec
 #### 2. Start the deployment page
 
 ```sh
-node --version
-npm --version
 make deploy
 ```
 
-GNU Make installs the locked frontend dependencies, builds the deployment page and serves it on loopback. **Starting the server sends no transaction.** Leave the terminal running. If GNU Make is unavailable, including in a standard Windows PowerShell session, use these equivalent commands from the repository root.
+Docker installs locked dependencies and builds the wizard in a Node image. An unprivileged Nginx container serves only the static page and its assets on loopback. **Starting the server sends no transaction.** The command returns once the page is ready. Stop only the wizard with `make deploy-stop`. If port 4174 is busy, choose `make deploy WIZARD_PORT=14174` before starting and keep that port for recovery.
+
+Without Docker, a computer with Node.js 22.22.0 and npm can run the wizard in the foreground from the repository root.
 
 ```sh
 npm --prefix frontend ci --no-fund --no-audit
@@ -265,13 +264,13 @@ Click **Review step 1 in MetaMask**. Check each request against this table befor
 
 Every **Review step** button requests one public transaction. Check the network and amounts in MetaMask. All requests send zero native ETH and require test ETH for fees. Never enter a seed phrase or key into the page. A partial deployment persists on-chain. To resume, reconnect from the same browser profile. The page saves public hashes and a pending-signature marker in local storage and verifies transaction inputs and receipts on reload. If a wallet request was interrupted or replaced, use the recovery panel with the confirmed hash from MetaMask activity. Only clear a signature request after checking that no transaction was submitted. Do not retry from a new profile or run a second deployment in parallel.
 
-If the server stops, run `make sepolia-wallet` with the existing dependencies and reopen the exact same URL. Keep port 4174 free. Switching from `127.0.0.1` to `localhost` changes the browser storage origin.
+If the server stops, run `make deploy` with the same port and reopen the exact same URL. Keep port 4174 free. Switching from `127.0.0.1` to `localhost` changes the browser storage origin.
 
 #### 4. Open the exchange and demonstrate the result
 
-After **Deployment verified**, click **Download deployment.json**. Keep a backup for future evaluations. Stop the wizard with Ctrl+C. Copy the downloaded file to `frontend/public/deployment.json`, creating the directory if needed. If you moved to a fresh checkout, run `npm --prefix frontend ci` there first.
+After **Deployment verified**, click **Download deployment.json**. Keep a backup for future evaluations. Run `make deploy-stop` (Ctrl+C for the optional npm workflow). Copy the downloaded file to `frontend/public/deployment.json`, creating the directory if needed.
 
-On the computer with the key, check all six addresses in `frontend/public/deployment.json`, including the reused SF2 address, against your deployment. Use the same Git revision you deployed. Run the following command once the contracts appear on Sepolia Etherscan.
+For optional source verification on the computer with the Etherscan key, check all six addresses in `frontend/public/deployment.json`, including the reused SF2 address, against your deployment. Use the same Git revision you deployed. Run the following command once the contracts appear on Sepolia Etherscan.
 
 ```sh
 make verify-sepolia
@@ -284,10 +283,10 @@ Without Make, run `npm --prefix frontend ci` once, then `node frontend/scripts/v
 To open the exchange, run this from the repository root.
 
 ```sh
-npm --prefix frontend run dev -- --host 127.0.0.1
+make frontend-up
 ```
 
-Open the URL printed by Vite. Check `/deployment.json` on that server against your saved addresses and chain ID. Connect a separate test account on Sepolia. Before any trades, show the 10,000 SF2 / 10,000 TKB pool and NFT #0 listed for 25 TKB. Claim SF2 and TKB, perform a small swap and show the updated reserves and transaction receipt. Public state can change between demos.
+Open [the exchange](http://127.0.0.1:8080). Check `/deployment.json` on that server against your saved addresses and chain ID. Connect a separate test account on Sepolia. Before any trades, show the 10,000 SF2 / 10,000 TKB pool and NFT #0 listed for 25 TKB. Claim SF2 and TKB, perform a small swap and show the updated reserves and transaction receipt. Public state can change between demos.
 
 Keep a backup before switching modes. `make up` can replace the active manifest with Anvil addresses. `make demo` always selects the school pool even if you have downloaded a different manifest. The Foundry commands below use a separate broadcast record that the browser does not create.
 

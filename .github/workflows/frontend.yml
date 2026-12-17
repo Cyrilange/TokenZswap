@@ -23,13 +23,14 @@ jobs:
           node-version: '22.22.0'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - name: Install dependencies and smoke-test the MetaMask launcher
+      - name: Smoke-test the containerized MetaMask launcher before installing dependencies
         working-directory: .
         run: |
-          setsid make deploy &
-          launcher=$!
-          trap 'kill -- "-$launcher" 2>/dev/null || true' EXIT
-          curl -fsS --retry 90 --retry-connrefused --retry-delay 1 http://127.0.0.1:4174/ | grep -F 'TokenZswap · Sepolia deployment'
+          make deploy
+          curl -fsS http://127.0.0.1:4174/ | grep -F 'TokenZswap · Sepolia deployment'
+          test ! -d frontend/node_modules
+          make deploy-stop
+      - run: npm ci
       - run: make test-etherscan
         working-directory: .
       - run: npm run format:check
@@ -37,15 +38,14 @@ jobs:
       - run: npm run coverage
       - run: npm run build
       - run: npm audit --audit-level=high
-      - uses: foundry-rs/foundry-toolchain@v1
-        with:
-          version: v1.7.1
       - run: npx playwright install --with-deps chromium
       - name: Validate Compose and start the application
         working-directory: .
         run: |
           make test-deployment
           docker compose -f deployment/compose.yaml config --quiet
+          make demo
+          curl -fsS http://127.0.0.1:8080/deployment.json | cmp - deployment/sepolia/deployment.json
           make up
           curl --retry 20 --retry-all-errors --retry-delay 1 --fail http://127.0.0.1:8080/health
       - run: npm run test:e2e

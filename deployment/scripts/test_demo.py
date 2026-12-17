@@ -29,7 +29,8 @@ class DemoTests(unittest.TestCase):
                 BytesIO(b"<title>TokenZswap</title>"),
             ]
             with patch("builtins.print") as announce:
-                check_demo.wait_for_demo(18080, b"demo")
+                check_demo.wait_for_demo(8080, b"demo", 18080)
+            self.assertEqual(request.call_args.args[0], "http://127.0.0.1:8080/")
             sleep.assert_called_once_with(1)
             self.assertIn("127.0.0.1:18080", announce.call_args.args[0])
 

@@ -18,8 +18,8 @@ def check_manifest(raw: bytes) -> None:
         raise ValueError("Expected the school demo AMM on Ethereum Sepolia")
 
 
-def wait_for_demo(port: int, expected: bytes) -> None:
-    """Wait for Nginx and refuse to announce a stale or local deployment."""
+def wait_for_demo(port: int, expected: bytes, public_port: int | None = None) -> None:
+    """Probe Nginx on its internal port and advertise the host port only after validation."""
     url = f"http://127.0.0.1:{port}"
     client = build_opener(ProxyHandler({}))
     for _ in range(20):
@@ -30,7 +30,8 @@ def wait_for_demo(port: int, expected: bytes) -> None:
             with client.open(url + "/", timeout=2) as page:
                 if b"<title>TokenZswap</title>" not in page.read():
                     raise ValueError("Unexpected frontend page")
-            print(f"Open {url} and connect your test wallet to Ethereum Sepolia (11155111).")
+            browser_url = f"http://127.0.0.1:{public_port or port}"
+            print(f"Open {browser_url} and connect your test wallet to Ethereum Sepolia (11155111).")
             return
         except (URLError, TimeoutError, ConnectionError):
             time.sleep(1)
@@ -41,4 +42,4 @@ if __name__ == "__main__":
     manifest = MANIFEST.read_bytes()
     check_manifest(manifest)
     if len(sys.argv) > 1:
-        wait_for_demo(int(sys.argv[1]), manifest)
+        wait_for_demo(int(sys.argv[1]), manifest, int(sys.argv[2]) if len(sys.argv) > 2 else None)
