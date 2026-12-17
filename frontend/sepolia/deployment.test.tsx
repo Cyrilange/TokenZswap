@@ -480,3 +480,68 @@ it('clears only an explicitly dismissed signature with no hash', async () => {
   expect(await screen.findByText('Review step 1 in MetaMask')).toBeVisible();
   expect(sent).toHaveLength(0);
 });
+
+it('resumes a wrapped NFT mint and approval after reload without another signature', async () => {
+  const { wallet, session, sent } = fixture();
+  for (let i = 0; i < 8; i++) {
+    await session.send(i);
+    await session.refresh();
+  }
+  await session.send(8);
+  const abi = abis.get(nft)!;
+  const uri = abi.decodeFunctionData('safeMint', sent[8].data)[1];
+  const zero = toBeHex(0, 20);
+  const request = wallet.request;
+  let collection = nft;
+  let metadata = uri;
+  let recipient = owner;
+  let id = 0n;
+  let spender = amm;
+  wallet.request = async (args) => {
+    const [arg] = (args.params as unknown[]) ?? [];
+    if (args.method === 'eth_call' && (arg as { to: string }).to === nft)
+      return abi.encodeFunctionResult('tokenURI', [metadata]);
+    const result = await request(args);
+    const mint = arg === toBeHex(9, 32);
+    if (!mint && arg !== toBeHex(10, 32)) return result;
+    if (args.method === 'eth_getTransactionByHash')
+      return {
+        ...(result as object),
+        to: toBeHex(219, 20),
+        input: '0xcef6d209',
+      };
+    if (args.method === 'eth_getTransactionReceipt') {
+      const log = mint
+        ? abi.encodeEventLog(abi.getEvent('Transfer')!, [zero, recipient, id])
+        : abi.encodeEventLog(abi.getEvent('Approval')!, [owner, spender, id]);
+      return { ...(result as object), logs: [{ address: collection, ...log }] };
+    }
+    return result;
+  };
+  collection = tokenB;
+  await expect(session.refresh()).rejects.toThrow('step 9');
+  collection = nft;
+  recipient = amm;
+  await expect(session.refresh()).rejects.toThrow('step 9');
+  recipient = owner;
+  id = 1n;
+  await expect(session.refresh()).rejects.toThrow('step 9');
+  id = 0n;
+  metadata = 'wrong';
+  await expect(session.refresh()).rejects.toThrow('step 9');
+  metadata = uri;
+  const resumed = new Session(wallet, owner);
+  await resumed.refresh();
+  expect(resumed.confirmed).toHaveLength(9);
+  expect(sent).toHaveLength(9);
+  await resumed.send(9);
+  spender = tokenB;
+  await expect(resumed.refresh()).rejects.toThrow('step 10');
+  spender = amm;
+  await resumed.refresh();
+  expect(resumed.confirmed).toHaveLength(10);
+  await resumed.send(10);
+  await resumed.refresh();
+  expect(resumed.deployment?.nft.address).toBe(nft);
+  expect(sent).toHaveLength(11);
+});

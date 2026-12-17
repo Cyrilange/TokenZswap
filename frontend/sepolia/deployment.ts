@@ -1,4 +1,10 @@
-import { Interface, getCreateAddress, isHexString, parseEther } from 'ethers';
+import {
+  ZeroAddress,
+  Interface,
+  getCreateAddress,
+  isHexString,
+  parseEther,
+} from 'ethers';
 import { address, walletState } from '../src/market';
 import type { Deployment, Wallet } from '../src/market';
 import contracts from './contracts.json';
@@ -116,6 +122,27 @@ async function read(
   return abi.decodeFunctionResult(method, result);
 }
 
+/** Match the exact indexed ERC-721 event from our collection, even inside a wallet batch. */
+function hasNftEvent(
+  receipt: Receipt,
+  collection: string,
+  event: 'Transfer' | 'Approval',
+  from: string,
+  to: string,
+) {
+  const abi = new Interface(contracts.nft.abi);
+  const expected = abi.encodeEventLog(abi.getEvent(event)!, [from, to, 0n]);
+  return (receipt.logs ?? []).some(
+    (log) =>
+      address(log.address) === collection &&
+      log.data === expected.data &&
+      log.topics.length === expected.topics.length &&
+      log.topics.every(
+        (topic, i) => topic.toLowerCase() === expected.topics[i],
+      ),
+  );
+}
+
 /** Rebuild the deployment from the wallet's chain, never trusting browser-supplied addresses. */
 async function verify(
   wallet: Wallet,
@@ -215,6 +242,28 @@ async function verify(
     bundledLiquidity =
       liquidityEvent && tokenATransfer && tokenBTransfer && lpMint;
   }
+  // The outer destination of a MetaMask batch can be a wallet executor.
+  let bundledNftAction = false;
+  if (
+    !directCall &&
+    BigInt(receipt.status) === 1n &&
+    (index === 8 || index === 9)
+  ) {
+    const collection = required(known.nft);
+    if (index === 8) {
+      bundledNftAction =
+        hasNftEvent(receipt, collection, 'Transfer', ZeroAddress, owner) &&
+        (await read(wallet, known, 'nft', 'tokenURI', [0n]))[0] === uri;
+    } else {
+      bundledNftAction = hasNftEvent(
+        receipt,
+        collection,
+        'Approval',
+        owner,
+        required(known.amm),
+      );
+    }
+  }
   let bundledListing = false;
   if (index === 10 && BigInt(receipt.status) === 1n) {
     const ammInterface = new Interface(contracts.amm.abi);
@@ -264,11 +313,12 @@ async function verify(
     (!directCall &&
       !bundledSf2Transfer &&
       !bundledLiquidity &&
+      !bundledNftAction &&
       !bundledListing) ||
     BigInt(tx.value) !== 0n
   ) {
     throw new Error(
-      'Transaction does not match the deployment plan. Stop and inspect the receipt.',
+      `Transaction does not match step ${index + 1} (${steps[index]}). Check the receipt before retrying.`,
     );
   }
   if (bundledLiquidity) return index === 6 ? 2 : 1;
@@ -413,7 +463,8 @@ export class Session {
       this.confirmed.push(hash);
       if (covered === 2) this.confirmed.push(hash);
       this.pending = undefined;
-      if (covered === 2) this.save();
+      // Replaying a saved two-step receipt must preserve subsequent hashes.
+      if (covered === 2 && index + 1 === hashes.length) this.save();
     }
     this.balance = (
       await read(this.wallet, this.known, 'tokenA', 'balanceOf', [this.owner])

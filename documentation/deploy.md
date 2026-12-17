@@ -66,3 +66,9 @@ make frontend-up
 Check that `/deployment.json` on that URL shows chain ID `11155111` and the new AMM address. Connect a separate test account and verify the initial reserves and listing from section 2.
 
 **Use `make frontend-up` for this new pool.** `make demo` always opens the original school pool. If deployment is interrupted, follow the [recovery instructions](../README.md#3-confirm-the-11-transactions) before retrying.
+
+### Resume a wallet batch without repeating a transaction
+
+The counter shows the number of confirmed steps. At 8/11, the next receipt is the mint of NFT #0. At 9/11, the next action is approval of the AMM for that NFT. If MetaMask uses an intermediate contract, the wizard checks the collection's mint event and metadata or the exact approval event alongside the transaction sender, value and receipt.
+
+After updating the wizard, run `make deploy`, reload the **same origin** in the same browser profile and reconnect the same owner on Sepolia. Choose **Refresh status**. If the hash is missing after an interrupted request, use **Recover a confirmed or replaced transaction** with the correct confirmed hash from MetaMask. Never repeat a successful mint or deposit. A receipt mismatch requires investigation even if the transaction succeeded.
