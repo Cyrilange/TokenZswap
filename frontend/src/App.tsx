@@ -10,6 +10,7 @@ import {
 } from '@mui/material';
 import {
   ArrowLeftRight,
+  ChartLine,
   Box,
   ChevronDown,
   Droplets,
@@ -30,6 +31,7 @@ import { displayAmount } from './market';
 import type { Pool } from './market';
 import { useMarket } from './useMarket';
 import { WalletPicker } from './WalletPicker';
+import { HistoryPanel } from './HistoryPanel';
 import { WalletView } from './WalletView';
 import { useWalletOptions } from './wallets';
 
@@ -57,6 +59,12 @@ const viewDetails = [
     heading: 'Wallet balances',
     description: 'View the assets held by your connected account.',
     icon: WalletCards,
+  },
+  {
+    name: 'History',
+    heading: 'Pool history',
+    description: 'Pool-wide charts and AMM transactions, newest events first.',
+    icon: ChartLine,
   },
 ];
 
@@ -365,6 +373,14 @@ export function App() {
                     </>
                   )}
                 </div>
+              ) : view === 4 && market && deployment ? (
+                <HistoryPanel
+                  key={`${account}-${session.revision}`}
+                  market={market}
+                  pool={pool}
+                  account={account}
+                  sepolia={deployment.chainId === 11155111}
+                />
               ) : view === 0 ? (
                 <SwapPanel {...session} pool={pool} />
               ) : view === 1 ? (

@@ -1,5 +1,11 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from './App';
@@ -74,6 +80,7 @@ function fakeWallet(initialChain = '0x7a69', connected = true) {
 function fakeMarket() {
   const market = {
     canFundLocally: false,
+    getHistory: vi.fn<Market['getHistory']>(),
     fundLocalWallet: vi
       .fn<Market['fundLocalWallet']>()
       .mockResolvedValue(undefined),
@@ -530,4 +537,105 @@ it('offers local test ETH before claiming from the token faucet', async () => {
   );
   expect(market.fundLocalWallet).toHaveBeenCalledWith(expect.any(Function));
   expect(await screen.findByText('Local test ETH received.')).toBeVisible();
+});
+
+it('opens history on demand, explores prices and filters purchases by seller', async () => {
+  const market = fakeMarket();
+  const base = {
+    actor: second,
+    hash: '0x123456789abc',
+    index: 0,
+    block: 2010,
+    deltaA: 0n,
+    deltaB: 0n,
+  };
+  market.getHistory.mockResolvedValue({
+    from: 11,
+    to: 2010,
+    latest: true,
+    events: [
+      {
+        ...base,
+        kind: 'NFT purchased',
+        seller: owner,
+        price: 25n,
+        payment: 'B',
+        id: 5n,
+      },
+      {
+        ...base,
+        index: 1,
+        kind: 'NFT listed',
+        seller: second,
+        price: 18n,
+        payment: 'A',
+        id: 6n,
+      },
+      { ...base, index: 2, kind: 'NFT cancelled', id: 6n },
+      {
+        ...base,
+        index: 3,
+        kind: 'Deposit',
+        shares: 5n,
+        deltaA: 3n,
+        deltaB: 4n,
+      },
+      {
+        ...base,
+        index: 4,
+        kind: 'Swap',
+        amountIn: 10n,
+        amountOut: 9n,
+        input: 'B',
+      },
+      ...Array.from({ length: 5 }, (_, i) => ({
+        ...base,
+        kind: 'Withdrawal' as const,
+        index: i + 5,
+        shares: 1n,
+      })),
+    ],
+    points: [
+      { block: 11, A: 0n, B: 0n },
+      { block: 12, A: 5n, B: 10n },
+      { block: 2010, A: 10n, B: 12n },
+    ],
+  });
+  const user = userEvent.setup();
+  await connectBrowserWallet(user, fakeWallet().wallet);
+  await screen.findByRole('textbox', { name: 'You pay' });
+  expect(market.getHistory).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('tab', { name: 'History' }));
+  await screen.findByText('1.2 TKB per SF2');
+  await user.click(screen.getByRole('button', { name: 'Next' }));
+  expect(screen.getByText('9–10 of 10')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Previous' }));
+  await user.click(screen.getByRole('checkbox', { name: 'My wallet' }));
+  expect(screen.getByText('NFT sold')).toBeVisible();
+  expect(screen.getAllByRole('listitem')).toHaveLength(1);
+  await user.selectOptions(
+    screen.getByLabelText('Filter transactions'),
+    'Swap',
+  );
+  expect(screen.getByText(/No matching AMM/)).toBeVisible();
+  fireEvent.change(screen.getByRole('slider'), { target: { value: '22' } });
+  expect(screen.getByText('2 TKB per SF2')).toBeVisible();
+  fireEvent.change(screen.getByRole('slider'), { target: { value: '11' } });
+  expect(screen.getByText('No liquidity')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'TKB reserve' }));
+  expect(screen.getByText('0 TKB')).toBeVisible();
+  market.getHistory.mockResolvedValueOnce({
+    from: 0,
+    to: 10,
+    latest: false,
+    events: [],
+  });
+  await user.click(screen.getByRole('button', { name: 'Older blocks' }));
+  await screen.findByText(/Chart unavailable/);
+  expect(market.getHistory).toHaveBeenLastCalledWith(11);
+  market.getHistory.mockRejectedValueOnce(new Error('Offline'));
+  await user.click(screen.getByRole('button', { name: 'Newer blocks' }));
+  await screen.findByText(/History unavailable/);
+  await user.click(screen.getByRole('button', { name: 'Latest' }));
+  await screen.findByText('1.2 TKB per SF2');
 });

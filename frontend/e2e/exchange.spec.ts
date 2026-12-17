@@ -112,6 +112,8 @@ test('wallet swaps, deposits, withdraws, buys, lists, and cancels', async ({
   await page.getByRole('textbox', { name: 'You pay' }).fill('100');
   await expect(page.getByRole('button', { name: 'Swap tokens' })).toBeEnabled();
   await page.getByRole('heading', { name: 'Swap tokens' }).click();
+  await expect(page.getByText('0.96%', { exact: true })).toBeVisible();
+  await expect(page.getByText('3 SF2', { exact: true })).toBeVisible();
   const screenshotDir = process.env.SCREENSHOT_DIR;
   if (screenshotDir) {
     await mkdir(screenshotDir, { recursive: true });
@@ -209,6 +211,44 @@ test('wallet swaps, deposits, withdraws, buys, lists, and cancels', async ({
     provider.destroy();
     await other.close();
   }
+  await page.getByRole('tab', { name: 'History' }).click();
+  await expect(
+    page.getByRole('img', { name: /Spot price by block/ }),
+  ).toBeVisible();
+  await expect(page.getByText('NFT sold', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'SF2 reserve' }).click();
+  await expect(
+    page.getByRole('img', { name: /SF2 reserve by block/ }),
+  ).toBeVisible();
+  await page.getByRole('slider').press('Home');
+  await expect(page.getByText('Block 0', { exact: true })).toBeVisible();
+  await page.getByRole('slider').press('End');
+  await page.getByLabel('My wallet').check();
+  await page.getByLabel('Filter transactions').selectOption('Swap');
+  await expect(page.locator('.event-list li')).toHaveCount(2);
+  await expect(page.locator('.event-list')).toContainText(
+    '100 SF2 → 96.068139 TKB',
+  );
+  if (screenshotDir) {
+    await page.getByRole('button', { name: 'Spot price' }).click();
+    await page.screenshot({
+      path: resolve(screenshotDir, 'history.png'),
+      animations: 'disabled',
+      fullPage: true,
+    });
+  }
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.locator('.event-list summary').first().click();
+  if (screenshotDir) {
+    await page.screenshot({
+      path: resolve(screenshotDir, 'history-mobile.png'),
+      fullPage: true,
+      animations: 'disabled',
+    });
+  }
+  expect(
+    await page.locator('body').evaluate((body) => body.scrollWidth),
+  ).toBeLessThanOrEqual(360);
   await page.getByRole('button', { name: 'Disconnect wallet' }).click();
   await expect(
     page.getByText('Connect your wallet to get started'),

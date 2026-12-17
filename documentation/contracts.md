@@ -42,7 +42,7 @@ The distributor only transfers its own SF2 inventory. A successful claim emits `
 
 The pool records balances in `reserveA` and `reserveB`. The initial liquidity provider receives `floor(sqrt(amountA × amountB))` LP units. Subsequent providers can supply the exact ratio with `addLiquidity` or pass spending limits to `addLiquidityBalanced`. The balanced deposit takes the smaller of the two LP amounts supported by the spending limits and rounds the tokens charged for those shares up to the nearest base unit. Callers can specify minimum LP shares to accept. To withdraw, `removeLiquidity` burns the caller's requested shares and pays out `floor(shares × reserve / totalShares)` from each reserve. The sole LP holder can fully redeem both reserves.
 
-For a swap, the contract first calculates `effectiveInput = floor(input × 97 / 100)`. The buyer receives `floor(effectiveInput × reserveOut / (reserveIn + effectiveInput))`. The full input goes into the reserve, so the 3% fee accumulates in the pool and benefits LP holders. Both swap directions use the same formula. The `Swap`, `LiquidityAdded`, and `LiquidityRemoved` events record the actor and amounts for future transaction history.
+For a swap, the contract first calculates `effectiveInput = floor(input × 97 / 100)`. The buyer receives `floor(effectiveInput × reserveOut / (reserveIn + effectiveInput))`. The full input goes into the reserve, so the 3% fee accumulates in the pool and benefits LP holders. Both swap directions use the same formula. The `Swap`, `LiquidityAdded`, and `LiquidityRemoved` events record the actor and amounts used by the History tab.
 
 ### Worked example and invariants
 
@@ -51,6 +51,14 @@ With equal 10,000-token reserves, the pre-trade spot rate is 1 TKB per SF2. For 
 For supply `S` and reserves `x,y`, a balanced deposit mints `L = min(floor(maxA × S / x), floor(maxB × S / y))`. The charges are `ceil(L × x / S)` and `ceil(L × y / S)`. Rounding up prevents underpayment for shares. The contract accepts a minimum LP amount. The current UI passes zero. Initial deposits set the price and the last holder can empty the pool. A new initial provider then chooses a new ratio.
 
 [PoolInvariant.t.sol](../code/test/PoolInvariant.t.sol) runs 128 sequences of 64 bounded operations. It checks reserve backing, the single actor's share balance, `x × y ≥ S²` and a nondecreasing product across each swap. Withdrawals can reduce the product. A separate donation test documents why raw token balances can exceed accounting reserves.
+
+## Reading price impact and history
+
+[previewSwap](../frontend/src/market.ts) uses the same integer effective input `e` as the AMM. The pre-trade marginal rate is `y / x`. The curve gives an average execution rate of `y / (x + e)` before final output rounding. Their relative difference is `e / (x + e)`. The UI rounds this fraction to the nearest basis point and labels extremes below 0.01% or above 99.99%. The separate fee amount is `input - e`, which includes the input rounding remainder. Neither value sets a minimum output.
+
+[readHistory](../frontend/src/history.ts) requests logs from the configured AMM only. It sorts by descending block and log index, reads the two closing reserves at the same end block, and checks its hash again before returning. To recover earlier closes, it subtracts each signed reserve change. A swap adds its full input and removes its output. Deposits add both amounts, withdrawals subtract both, and marketplace events have zero deltas. Only the last state per block is plotted. Missing liquidity leaves a gap in spot price.
+
+The chart normalizes token decimals and uses integer arithmetic before converting bounded pixel offsets for SVG. It relies on the selected RPC returning complete logs and historical state. A changed end-block hash rejects that page. Refresh after a reorganization. The frontend keeps no persistent event index.
 
 ## Fixed-price NFT sales
 

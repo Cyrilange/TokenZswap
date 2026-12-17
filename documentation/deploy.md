@@ -1,0 +1,60 @@
+# TokenZswap deployment guide for evaluators
+
+Run commands from the repository root, next to the Makefile. Use test wallets only.
+
+| Goal                                             | Command       |
+| ------------------------------------------------ | ------------- |
+| Open the existing Sepolia exchange               | `make demo`   |
+| Deploy and test locally on Anvil                 | `make up`     |
+| Create a new Sepolia pool with the project owner | `make deploy` |
+
+## 1. Open the school demo
+
+You need GNU Make, Python 3.10+, Docker with Compose, internet access and MetaMask.
+
+```sh
+make demo
+```
+
+1. Open [TokenZswap](http://127.0.0.1:8080) and click **Connect wallet**.
+2. Select **Ethereum Sepolia** (chain ID `11155111`). You need Sepolia ETH for gas.
+3. Click **Claim SF2** and **Claim TKB**. Wait for each confirmation.
+4. Open **Swap**, enter an amount and check the estimated output and price impact.
+
+This uses the [existing AMM](https://sepolia.etherscan.io/address/0x974FC682cd619433DfFB3038bBC7aB7C78CdD7A1). No deployment is required. Other users may have changed the reserves or purchased the demo NFT.
+
+## 2. Deploy locally on Anvil
+
+For a repeatable demonstration, install Foundry alongside the tools above. Run this command in a fresh checkout with no running project containers.
+
+```sh
+make up
+```
+
+Open [TokenZswap](http://127.0.0.1:8080), connect MetaMask and select **Anvil Local**. Use RPC `http://127.0.0.1:8545` and chain ID `31337`. Click **Get local test ETH** if needed, then claim both tokens.
+
+A fresh deployment starts with **10,000 SF2 and 10,000 TKB** in the pool and **NFT #0 listed for 25 TKB**. Use the [two-wallet walkthrough](../README.md#evaluation-walkthrough) to test the exchange.
+
+Run `make down` to stop Docker services. This discards the in-memory Anvil chain. Sepolia contracts remain available.
+
+## 3. Create a new Sepolia pool only if requested
+
+The project owner needs Node.js 22.22.0, npm, GNU Make and MetaMask with the **SF2 owner account**, at least **110,000 SF2** and enough Sepolia ETH for 11 transactions. The owner signs on their own device. Never share a private key or recovery phrase.
+
+```sh
+make deploy
+```
+
+1. Open the [deployment wizard](http://127.0.0.1:4174/) and connect the owner account on Sepolia. Starting the wizard sends no transaction.
+2. Review and confirm each step in MetaMask. Wait for confirmation before continuing. The wizard creates the contracts, funds the distributor, seeds the pool and lists NFT #0.
+3. When **Deployment verified** appears, click **Download deployment.json**. Keep a backup and stop the wizard with Ctrl+C.
+4. Back up the existing `frontend/public/deployment.json`, then replace it with the downloaded file.
+5. Start the new exchange and open the URL printed by Vite.
+
+```sh
+npm --prefix frontend run dev -- --host 127.0.0.1
+```
+
+Check that `/deployment.json` on that URL shows chain ID `11155111` and the new AMM address. Connect a separate test account and verify the initial reserves and listing from section 2.
+
+**Keep using the Vite URL for this new pool.** `make demo` always opens the original school pool. If deployment is interrupted, follow the [recovery instructions](../README.md#3-confirm-the-11-transactions) before retrying.

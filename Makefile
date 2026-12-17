@@ -1,9 +1,9 @@
-.PHONY: all check-etherscan verify-sepolia test-etherscan deploy wallet-bundle sepolia-wallet build test test-contracts test-deployment test-frontend test-e2e bigtest test-gas clean fclean re install-forge install-deps up down chain-up chain-down frontend-up deploy-local deploy-sepolia up-sepolia ensure-local-deployment check-sepolia-wallet-rpc
+.PHONY: all demo check-etherscan verify-sepolia test-etherscan deploy wallet-bundle sepolia-wallet build test test-contracts test-deployment test-frontend test-e2e bigtest test-gas clean fclean re install-forge install-deps up down chain-up chain-down frontend-up deploy-local deploy-sepolia up-sepolia ensure-local-deployment check-sepolia-wallet-rpc
 
 FORGE ?= $(or $(shell command -v forge),$(HOME)/.foundry/bin/forge)
 CAST ?= $(or $(shell command -v cast),$(HOME)/.foundry/bin/cast)
 CODE := code
-COMPOSE ?= docker compose -f deployment/compose.yaml
+COMPOSE ?= $(shell if docker compose version >/dev/null 2>&1; then echo docker compose; else echo docker-compose; fi) -f deployment/compose.yaml
 ANVIL_PORT ?= 8545
 FRONTEND_PORT ?= 8080
 LOCAL_RPC_URL ?= http://127.0.0.1:$(ANVIL_PORT)
@@ -96,6 +96,12 @@ chain-up:
 
 chain-down:
 	$(COMPOSE) down
+
+# Serve the existing Sepolia deployment independently of local test exports.
+demo:
+	python3 -B deployment/scripts/check_demo.py
+	MANIFEST_DIR=./sepolia FRONTEND_PORT=$(FRONTEND_PORT) $(COMPOSE) up -d --no-deps --build frontend
+	python3 -B deployment/scripts/check_demo.py $(FRONTEND_PORT)
 
 up: chain-up
 	$(MAKE) ensure-local-deployment

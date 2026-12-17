@@ -27,6 +27,7 @@ import {
   parseAmount,
   parseTokenId,
   quoteSwap,
+  previewSwap,
 } from './market';
 import type { ListingPage, Pool, Token, TokenSide } from './market';
 import type { MarketSession } from './useMarket';
@@ -90,10 +91,10 @@ export function SwapPanel({ pool, status, transact }: PanelProps) {
   const [validation, setValidation] = useState('');
   const input = pool[side];
   const output = pool[side === 'A' ? 'B' : 'A'];
-  let quote = 0n;
+  let quote: ReturnType<typeof previewSwap>;
   if (amount) {
     try {
-      quote = quoteSwap(parseAmount(amount, input.decimals), side, pool);
+      quote = previewSwap(parseAmount(amount, input.decimals), side, pool);
     } catch {
       /* Validate on submit. */
     }
@@ -147,11 +148,25 @@ export function SwapPanel({ pool, status, transact }: PanelProps) {
           <div>
             <div className="field-note">Estimated output</div>
             <div className="quote-number">
-              {displayAmount(quote, output.decimals)}
+              {displayAmount(quote?.received ?? 0n, output.decimals)}
             </div>
           </div>
           <span className="field-token">{output.symbol}</span>
         </div>
+        {quote && (
+          <dl className="stats" aria-live="polite">
+            <div>
+              <dt>Price impact (excluding fee)</dt>
+              <dd>{quote.impact}</dd>
+            </div>
+            <div>
+              <dt>Swap fee</dt>
+              <dd>
+                {displayAmount(quote.fee, input.decimals)} {input.symbol}
+              </dd>
+            </div>
+          </dl>
+        )}
         <div className="field-note">
           Output can change before confirmation. This pool has no minimum-output
           protection.

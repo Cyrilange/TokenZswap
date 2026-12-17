@@ -1,3 +1,4 @@
+import { readHistory } from './history';
 import {
   BrowserProvider,
   Contract,
@@ -134,14 +135,31 @@ export function displayAmount(value: bigint, decimals: number): string {
   return `${negative ? '-' : ''}${visible ? `${grouped}.${visible}` : grouped}`;
 }
 
-/** Mirrors the contract's two integer divisions to estimate the output at the displayed reserves. */
-export function quoteSwap(amount: bigint, side: TokenSide, pool: Pool): bigint {
+/** Quotes in base units. Curve impact compares the average price after fees with spot,
+ * before output rounding. Invalid or untradeable amounts have no actionable preview.
+ */
+export function previewSwap(amount: bigint, side: TokenSide, pool: Pool) {
   const input = pool[side].reserve;
   const output = pool[side === 'A' ? 'B' : 'A'].reserve;
-  if (!input || !output || !amount) return 0n;
-  const afterFee =
+  if (!input || !output || amount <= 0n) return;
+  const effective =
     (amount * (pool.feeDenominator - pool.fee)) / pool.feeDenominator;
-  return (afterFee * output) / (input + afterFee);
+  const denominator = input + effective;
+  const received = (effective * output) / denominator;
+  if (!received) return;
+  const bps = (effective * 10_000n + denominator / 2n) / denominator;
+  const impact =
+    bps === 0n
+      ? '<0.01%'
+      : bps === 10_000n
+        ? '>99.99%'
+        : `${bps / 100n}.${(bps % 100n).toString().padStart(2, '0')}%`;
+  return { received, fee: amount - effective, impact };
+}
+
+/** Returns the exact expected output for validation, or zero for an empty quote. */
+export function quoteSwap(amount: bigint, side: TokenSide, pool: Pool): bigint {
+  return previewSwap(amount, side, pool)?.received ?? 0n;
 }
 
 type ProviderFailure = {
@@ -422,6 +440,11 @@ export function createMarket(
 
   return {
     canFundLocally: Boolean(fundingUrl),
+    /** Fetch a read-only AMM history page after checking the active account and chain. */
+    async getHistory(before?: number) {
+      await checkWallet();
+      return readHistory(provider, amm, deployment, before);
+    },
     /** Funds the active account with dev ETH from the first unlocked local Anvil account. */
     async fundLocalWallet(report: ReportStatus): Promise<void> {
       if (!fundingUrl)

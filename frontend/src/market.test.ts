@@ -8,6 +8,7 @@ import {
   parseAmount,
   parseTokenId,
   quoteSwap,
+  previewSwap,
   renewWalletAccess,
   switchNetwork,
   walletState,
@@ -64,6 +65,24 @@ describe('exact token and listing amounts', () => {
     expect(() => parseAmount('0', 18)).toThrow('positive');
     expect(() => parseTokenId('2.3')).toThrow('whole number');
     expect(() => parseTokenId((1n << 256n).toString())).toThrow('too large');
+  });
+
+  it('isolates curve impact from fees and output rounding in either direction', () => {
+    expect(previewSwap(100n, 'A', pool)).toEqual({
+      received: 176n,
+      fee: 3n,
+      impact: '8.84%',
+    });
+    expect(previewSwap(100n, 'B', pool)?.impact).toBe('4.63%');
+    expect(previewSwap(1n, 'A', pool)).toBeUndefined();
+    const deep = {
+      ...pool,
+      A: { ...token, reserve: 10n ** 24n },
+      B: { ...token, reserve: 10n ** 24n },
+    };
+    expect(previewSwap(100n, 'B', deep)?.impact).toBe('<0.01%');
+    expect(previewSwap(10n ** 40n, 'A', deep)?.impact).toBe('>99.99%');
+    expect(previewSwap(10n ** 22n, 'A', deep)?.impact).toBe('0.96%');
   });
 
   it('matches on-chain rounding and reserve order in both swap directions', () => {
