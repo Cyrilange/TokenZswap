@@ -8,7 +8,7 @@ Run commands from the repository root, next to the Makefile. All three launch mo
 | Deploy and test locally on Anvil                 | `make up`     |
 | Create a new Sepolia pool with the project owner | `make deploy` |
 
-For the full evaluation, go to [Anvil setup](#2-deploy-locally-on-anvil) first. Use the existing Sepolia pool to show the public deployment. The current interface disables swaps on that pool.
+For the full evaluation, go to [Anvil setup](#2-deploy-locally-on-anvil) first. Use the existing Sepolia pool to show the public deployment. Both swap directions enforce the minimum output on that pool.
 
 ## 1. Open the school demo
 
@@ -21,11 +21,11 @@ make demo
 1. Open [TokenZswap](http://127.0.0.1:8080) and click **Connect wallet**.
 2. Select **Ethereum Sepolia** (chain ID `11155111`). You need Sepolia ETH for gas.
 3. Click **Claim SF2** and **Claim TKB**. Wait for each confirmation.
-4. Open **Swap** to inspect the quote, price impact and minimum received amount. The current Sepolia AMM uses an older contract interface without minimum-output protection, so the updated frontend disables swap submission there. Use `make up` to demonstrate protected swaps on Anvil.
+4. Open **Swap** to inspect the quote, price impact and minimum received amount. Set **Maximum slippage** and verify **Minimum received**. If authorized to trade, approve only the expected amount and confirm the swap separately.
 
-This uses the [existing AMM](https://sepolia.etherscan.io/address/0x974FC682cd619433DfFB3038bBC7aB7C78CdD7A1). No deployment is required. Other users may have changed the reserves or purchased the demo NFT.
+This uses the [existing AMM](https://sepolia.etherscan.io/address/0x88e06FD4e32Dc1e6658C3ac5f0d65aDfA3502DBb). No deployment is required. Other users may have changed the reserves or purchased the demo NFT.
 
-Protected Sepolia swaps require the project owner to deploy an updated AMM, seed its pool, publish the matching manifest and frontend, and authorize those public testnet transactions. Until then, use Anvil for executable swap demonstrations.
+The school manifest points to the protected pool. Check all six addresses in the [README](../README.md#sepolia-demo-addresses) before signing.
 
 ## 2. Deploy locally on Anvil
 
@@ -65,10 +65,14 @@ make frontend-up
 
 Check that `/deployment.json` on that URL shows chain ID `11155111` and the new AMM address. Connect a separate test account and verify the initial reserves and listing from section 2.
 
-**Use `make frontend-up` for this new pool.** `make demo` always opens the original school pool. If deployment is interrupted, follow the [recovery instructions](../README.md#3-confirm-the-11-transactions) before retrying.
+**Use `make frontend-up` for this new pool.** `make demo` always opens the configured school pool. If deployment is interrupted, follow the [recovery instructions](../README.md#3-confirm-the-11-transactions) before retrying.
 
 ### Resume a wallet batch without repeating a transaction
 
 The counter shows the number of confirmed steps. At 8/11, the next receipt is the mint of NFT #0. At 9/11, the next action is approval of the AMM for that NFT. If MetaMask uses an intermediate contract, the wizard checks the collection's mint event and metadata or the exact approval event alongside the transaction sender, value and receipt.
 
 After updating the wizard, run `make deploy`, reload the **same origin** in the same browser profile and reconnect the same owner on Sepolia. Choose **Refresh status**. If the hash is missing after an interrupted request, use **Recover a confirmed or replaced transaction** with the correct confirmed hash from MetaMask. Never repeat a successful mint or deposit. A receipt mismatch requires investigation even if the transaction succeeded.
+
+A delayed receipt or missing transaction details keep the wizard waiting. Normal polling runs every four seconds. Transient read errors trigger another status check every eight seconds. Only the operator can send transactions. For steps 9–11 the wizard can also locate a unique matching NFT event in the latest 128 blocks and verify its receipt. If the RPC lacks logs or multiple candidates exist, check the explorer and use manual recovery. A wrong sender, contract, amount or conflicting block hash must still be investigated.
+
+For a separate deployment at evaluation, complete and back up the previous run first. A fresh browser origin on a trusted device (for example `make deploy WIZARD_PORT=14174`) keeps the new progress separate. Never switch origins midway through a run. Recheck the owner's balances before starting. Each new pool uses a separate 110,000 SF2 and test ETH for gas.

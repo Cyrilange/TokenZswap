@@ -8,7 +8,7 @@ from urllib.error import URLError
 from urllib.request import ProxyHandler, build_opener
 
 MANIFEST = Path(__file__).resolve().parents[1] / "sepolia" / "deployment.json"
-AMM = "0x974FC682cd619433DfFB3038bBC7aB7C78CdD7A1"
+AMM = "0x88e06FD4e32Dc1e6658C3ac5f0d65aDfA3502DBb"
 
 
 def check_manifest(raw: bytes) -> None:
@@ -16,6 +16,14 @@ def check_manifest(raw: bytes) -> None:
     data = json.loads(raw)
     if data.get("chainId") != 11155111 or data.get("amm", {}).get("address") != AMM:
         raise ValueError("Expected the school demo AMM on Ethereum Sepolia")
+    for direction in ("swapAForB", "swapBForA"):
+        signatures = [
+            [argument["type"] for argument in entry["inputs"]]
+            for entry in data["amm"].get("abi", [])
+            if entry.get("type") == "function" and entry.get("name") == direction
+        ]
+        if signatures != [["uint256", "uint256"]]:
+            raise ValueError(f"Expected a protected {direction} signature")
 
 
 def wait_for_demo(port: int, expected: bytes, public_port: int | None = None) -> None:

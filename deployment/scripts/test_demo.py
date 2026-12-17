@@ -19,6 +19,15 @@ class DemoTests(unittest.TestCase):
             with self.subTest(override=override), self.assertRaises(ValueError):
                 check_demo.check_manifest(json.dumps(json.loads(raw) | override).encode())
 
+    def test_swap_abi(self) -> None:
+        """Reject legacy single-argument swaps even if the AMM address is right."""
+        for direction in ("swapAForB", "swapBForA"):
+            data = json.loads(check_demo.MANIFEST.read_bytes())
+            method = next(item for item in data["amm"]["abi"] if item.get("name") == direction)
+            method["inputs"].pop()
+            with self.subTest(direction=direction), self.assertRaisesRegex(ValueError, direction):
+                check_demo.check_manifest(json.dumps(data).encode())
+
     def test_startup(self) -> None:
         """Retry a connection reset while Docker starts Nginx and check both routes."""
         with patch.object(check_demo, "build_opener") as client, patch("time.sleep") as sleep:

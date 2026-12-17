@@ -11,7 +11,7 @@ import {
 import { WalletPicker } from '../src/WalletPicker';
 import { useWalletOptions } from '../src/wallets';
 import { displayAmount, errorMessage, walletState } from '../src/market';
-import { Session, steps, sf2, order } from './deployment';
+import { Session, WaitingForRpc, steps, sf2, order } from './deployment';
 import './style.css';
 
 export const theme = createTheme({
@@ -45,6 +45,7 @@ export function Deployer() {
   const [picker, setPicker] = useState(false);
   const [session, setSession] = useState<Session>();
   const [error, setError] = useState('');
+  const [retryRead, setRetryRead] = useState(false);
   const [busy, setBusy] = useState(false);
   const [hash, setHash] = useState('');
   const running = useRef(false);
@@ -64,8 +65,10 @@ export function Deployer() {
     setError('');
     try {
       await action();
+      setRetryRead(false);
     } catch (e) {
-      setError(errorMessage(e));
+      setRetryRead(e instanceof WaitingForRpc);
+      if (!(e instanceof WaitingForRpc)) setError(errorMessage(e));
     } finally {
       running.current = false;
       setBusy(false);
@@ -73,13 +76,14 @@ export function Deployer() {
   }
 
   useEffect(() => {
-    if (!session || !pending || pending === 'signing' || error) return;
+    if (!session || error) return;
+    if (!retryRead && (!pending || (pending === 'signing' && n < 8))) return;
     const timer = window.setInterval(
       () => void run(() => session.refresh()),
-      4000,
+      retryRead ? 8000 : 4000,
     );
     return () => window.clearInterval(timer);
-  }, [session, pending, error]);
+  }, [session, pending, error, retryRead, n]);
 
   /** A competing tab cannot prompt for this owner's step at the same time. */
   async function exclusive(action: () => Promise<void>) {
@@ -167,7 +171,9 @@ export function Deployer() {
                   )}
                   <Button
                     variant="contained"
-                    disabled={busy || !!session.fundingError || !!error}
+                    disabled={
+                      busy || retryRead || !!session.fundingError || !!error
+                    }
                     onClick={() =>
                       void run(() => exclusive(() => session.send(n)))
                     }
@@ -262,6 +268,12 @@ export function Deployer() {
           )}
           {busy && (
             <div role="status">Checking Sepolia or waiting for the wallet…</div>
+          )}
+          {retryRead && (
+            <Alert severity="info">
+              Waiting for confirmation. Sepolia data is delayed. Retrying
+              read-only checks automatically. Do not resend.
+            </Alert>
           )}
           {error && <Alert severity="error">{error}</Alert>}
         </Stack>
