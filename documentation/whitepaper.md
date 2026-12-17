@@ -33,7 +33,7 @@ Output              q = floor(e × y / (x + e))
 Closing reserves       (x + a, y − q)
 ```
 
-The pricing equation comes from solving `(x + e) × (y − q) = x × y` before rounding. The contract collects the full input while using only the effective input to price the trade. The difference stays in the pool for liquidity providers. There is no separate fee withdrawal. Network gas is paid in test ETH.
+The pricing equation comes from solving `(x + e) × (y − q) = x × y` before rounding. The contract collects the full input while using only the effective input to price the trade. The difference stays in the pool for liquidity providers. There is no separate fee withdrawal. Network gas is paid in test ETH. For newly deployed AMMs, each swap also checks a user-selected minimum output before transferring tokens or updating reserves.
 
 For a successful swap, the closing reserve product cannot decrease under the supported token model. The full input is at least the effective input, and rounding down the output leaves extra units in the pool. A withdrawal can reduce the product because it removes assets from both sides.
 
@@ -76,7 +76,7 @@ The trader receives exactly 89.139515455304928989 TKB. The pool keeps 100 SF2, i
 
 ## 6. What an evaluator can verify
 
-The [Sepolia AMM](https://sepolia.etherscan.io/address/0x974FC682cd619433DfFB3038bBC7aB7C78CdD7A1) uses chain ID `11155111`. The [deployment manifest](../deployment/sepolia/deployment.json) identifies the six public contracts. The [recorded snapshot](requirements.md#sepolia-deployment-evidence) distinguishes observed state at a specific block from live balances.
+The [Sepolia AMM](https://sepolia.etherscan.io/address/0x88e06FD4e32Dc1e6658C3ac5f0d65aDfA3502DBb) uses chain ID `11155111`. The [deployment manifest](../deployment/sepolia/deployment.json) identifies the six public contracts. The [recorded snapshot](requirements.md#sepolia-deployment-evidence) distinguishes observed state at a specific block from live balances.
 
 For a repeatable exercise, run `make up` and follow the [two-wallet walkthrough](../README.md#evaluation-walkthrough). Compare both reserves and TZLP supply before and after the NFT purchase. The [marketplace tests](../code/test/TestMarketplace.t.sol) check the same property for both currencies. The [pool invariant tests](../code/test/PoolInvariant.t.sol) exercise sequences of swaps, deposits and withdrawals.
 
@@ -84,7 +84,7 @@ The **History** tab reconstructs block closes from AMM events and the closing re
 
 ## 7. Risks and scope
 
-- **Execution price.** A quote can change before inclusion. Swaps have no minimum output or deadline. Transaction ordering can therefore harm a trader.
+- **Execution price.** A quote can change before inclusion. The current Sepolia and Anvil pools enforce minimum output but do not use a deadline. Transaction ordering can still cause a revert or an unfavorable execution within the chosen tolerance.
 - **Liquidity exposure.** A provider may receive assets worth less at an external reference price than if they had simply held their original tokens. Fees do not guarantee compensation.
 - **Asset compatibility.** The accounting assumes standard transfers. Rebasing and transfer-tax tokens are unsupported. Direct transfers can leave assets outside the recorded reserves.
 - **Escrow.** Reentrancy protection and ownership checks depend on the collection reporting ownership honestly. Unsolicited NFT transfers can strand assets.

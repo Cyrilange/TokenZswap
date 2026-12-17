@@ -7,6 +7,8 @@ import {
   loadDeployment,
   parseAmount,
   parseTokenId,
+  parseSlippageBps,
+  minimumOutput,
   quoteSwap,
   previewSwap,
   renewWalletAccess,
@@ -41,6 +43,15 @@ const pool: Pool = {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('exact token and listing amounts', () => {
+  it('parses slippage and computes minimum output with integer arithmetic', () => {
+    expect(parseSlippageBps('1')).toBe(100n);
+    expect(parseSlippageBps('0.25')).toBe(25n);
+    expect(minimumOutput(99_000n, 100n)).toBe(98_010n);
+    expect(() => parseSlippageBps('-1')).toThrow('slippage');
+    expect(() => parseSlippageBps('50.01')).toThrow('50%');
+    expect(() => parseSlippageBps('0.001')).toThrow('slippage');
+  });
+
   it('handles large precise token amounts, token identifiers and tiny balances', () => {
     expect(parseAmount('9007199254740993.000000000000000001', 18)).toBe(
       9007199254740993000000000000000001n,

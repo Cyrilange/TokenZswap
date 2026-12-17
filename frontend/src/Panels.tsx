@@ -25,6 +25,8 @@ import {
   displayAmount,
   errorMessage,
   parseAmount,
+  parseSlippageBps,
+  minimumOutput,
   parseTokenId,
   quoteSwap,
   previewSwap,
@@ -85,9 +87,10 @@ function AmountField({
 }
 
 /** Lets the user swap either pool asset and previews the output at the current reserves. */
-export function SwapPanel({ pool, status, transact }: PanelProps) {
+export function SwapPanel({ pool, status, transact, market }: PanelProps) {
   const [side, setSide] = useState<TokenSide>('A');
   const [amount, setAmount] = useState('');
+  const [slippage, setSlippage] = useState('1');
   const [validation, setValidation] = useState('');
   const input = pool[side];
   const output = pool[side === 'A' ? 'B' : 'A'];
@@ -99,6 +102,13 @@ export function SwapPanel({ pool, status, transact }: PanelProps) {
       /* Validate on submit. */
     }
   }
+  let minimumLabel = 'Choose from 0% to 50%';
+  try {
+    if (quote)
+      minimumLabel = `Minimum received ${displayAmount(minimumOutput(quote.received, parseSlippageBps(slippage)), output.decimals)} ${output.symbol}`;
+  } catch {
+    minimumLabel = 'Enter a slippage tolerance from 0% to 50%';
+  }
 
   /** Validates the input and starts the approval and swap sequence. */
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -106,13 +116,15 @@ export function SwapPanel({ pool, status, transact }: PanelProps) {
     setValidation('');
     try {
       const parsed = spend(amount, input);
-      if (!quoteSwap(parsed, side, pool))
+      const expected = quoteSwap(parsed, side, pool);
+      if (!expected)
         throw new Error(
           'The pool cannot return a positive output for this amount.',
         );
+      const minOutput = minimumOutput(expected, parseSlippageBps(slippage));
       if (
         await transact(
-          (market, report) => market.swap(side, parsed, report),
+          (market, report) => market.swap(side, parsed, minOutput, report),
           'Swap confirmed.',
         )
       )
@@ -125,6 +137,12 @@ export function SwapPanel({ pool, status, transact }: PanelProps) {
   return (
     <Box component="form" onSubmit={submit}>
       <Stack spacing={2.25}>
+        {market && !market.supportsSlippage && (
+          <Alert severity="warning">
+            This Sepolia AMM does not support minimum-output protection yet.
+            Swaps are disabled until its owner deploys the updated AMM.
+          </Alert>
+        )}
         <AmountField
           label="You pay"
           value={amount}
@@ -167,16 +185,24 @@ export function SwapPanel({ pool, status, transact }: PanelProps) {
             </div>
           </dl>
         )}
+        <TextField
+          label="Maximum slippage"
+          type="number"
+          value={slippage}
+          onChange={(event) => setSlippage(event.target.value)}
+          inputProps={{ min: 0, max: 50, step: 0.1, inputMode: 'decimal' }}
+          disabled={Boolean(status)}
+          helperText={minimumLabel}
+        />
         <div className="field-note">
-          Output can change before confirmation. This pool has no minimum-output
-          protection.
+          If the confirmed output is below your minimum, the swap reverts.
         </div>
         {validation && <Alert severity="error">{validation}</Alert>}
         <Button
           type="submit"
           variant="contained"
           size="large"
-          disabled={Boolean(status) || !amount}
+          disabled={Boolean(status) || !amount || !market?.supportsSlippage}
           startIcon={<ArrowLeftRight size={17} />}
         >
           Swap tokens

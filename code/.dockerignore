@@ -1,2 +1,7 @@
 **
 !Dockerfile
+!foundry.toml
+!lib/
+!src/
+!script/
+!test/

@@ -27,8 +27,8 @@ contract PoolActions is Test {
     function swap(uint256 seed, bool sellA) external {
         uint256 amount = bound(seed, 1 ether, 50 ether);
         uint256 beforeProduct = pool.reserveA() * pool.reserveB();
-        if (sellA) pool.swapAForB(amount);
-        else pool.swapBForA(amount);
+        if (sellA) pool.swapAForB(amount, 0);
+        else pool.swapBForA(amount, 0);
         if (pool.reserveA() * pool.reserveB() < beforeProduct) productDecreased = true;
     }
 

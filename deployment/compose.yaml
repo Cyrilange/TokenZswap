@@ -1,9 +1,12 @@
-version: "3.8"
+version: "3.4"
 
 services:
   chain:
     build:
       context: ../code
+    volumes:
+      - ./scripts:/app/deployment/scripts:ro
+      - ../frontend/public:/app/current:ro
     ports:
       - "127.0.0.1:${ANVIL_PORT:-8545}:8545"
     healthcheck:
@@ -18,6 +21,18 @@ services:
       - "127.0.0.1:${FRONTEND_PORT:-8080}:8080"
     volumes:
       - ${MANIFEST_DIR:-../frontend/public}:/usr/share/nginx/deployment:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      interval: 3s
+      timeout: 2s
+      retries: 10
+  wizard:
+    build:
+      context: ../frontend
+      args:
+        APP: wizard
+    ports:
+      - "127.0.0.1:${WIZARD_PORT:-4174}:8080"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
       interval: 3s

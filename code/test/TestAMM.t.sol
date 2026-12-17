@@ -133,7 +133,7 @@ contract TestAMM is Test {
         tokenA.approve(address(amm), 1_200 ether);
         tokenB.approve(address(amm), 1_100 ether);
         amm.addLiquidity(1_000 ether, 1_000 ether);
-        amm.swapAForB(100 ether);
+        amm.swapAForB(100 ether, 0);
 
         uint256 reserveA = amm.reserveA();
         uint256 reserveB = amm.reserveB();
@@ -177,7 +177,7 @@ contract TestAMM is Test {
         tokenA.approve(address(amm), 1_100 ether);
         tokenB.approve(address(amm), 1_000 ether);
         amm.addLiquidity(1_000 ether, 1_000 ether);
-        amm.swapAForB(100 ether);
+        amm.swapAForB(100 ether, 0);
         amm.removeLiquidity(amm.lpToken().balanceOf(address(this)));
         assertEq(amm.reserveA(), 0);
         assertEq(amm.reserveB(), 0);
@@ -252,7 +252,7 @@ contract TestAMM is Test {
         tokenA.approve(address(amm), amountToSwap);
 
         // Bob swaps 100 SF2 for TKB.
-        uint256 amountBReceived = amm.swapAForB(amountToSwap);
+        uint256 amountBReceived = amm.swapAForB(amountToSwap, 0);
 
         vm.stopPrank();
 
@@ -291,7 +291,7 @@ contract TestAMM is Test {
         tokenB.approve(address(amm), amountToSwap);
 
         // Bob swaps 100 TKB for SF2.
-        uint256 amountAReceived = amm.swapBForA(amountToSwap);
+        uint256 amountAReceived = amm.swapBForA(amountToSwap, 0);
 
         vm.stopPrank();
 
@@ -301,6 +301,37 @@ contract TestAMM is Test {
         // Check the pool reserves.
         assertEq(amm.reserveB(), 1_100 ether);
         assertEq(amm.reserveA(), 1_000 ether - amountAReceived);
+    }
+
+    /// @dev Rejects a swap below the caller's minimum and leaves balances and reserves unchanged.
+    function testSwapAForBEnforcesMinimumOutput() public {
+        tokenA.approve(address(amm), 1_000 ether);
+        tokenB.approve(address(amm), 1_000 ether);
+        amm.addLiquidity(1_000 ether, 1_000 ether);
+        tokenA.approve(address(amm), 100 ether);
+        uint256 beforeA = tokenA.balanceOf(address(this));
+        uint256 beforeB = tokenB.balanceOf(address(this));
+        vm.expectRevert(
+            abi.encodeWithSelector(AMM.InsufficientOutputAmount.selector, 88.422971741112123974 ether, 90 ether)
+        );
+        amm.swapAForB(100 ether, 90 ether);
+        assertEq(tokenA.balanceOf(address(this)), beforeA);
+        assertEq(tokenB.balanceOf(address(this)), beforeB);
+        assertEq(amm.reserveA(), 1_000 ether);
+        assertEq(amm.reserveB(), 1_000 ether);
+        amm.swapAForB(100 ether, 88 ether);
+    }
+
+    /// @dev Enforces minimum output symmetrically for Token B to Token A swaps.
+    function testSwapBForAEnforcesMinimumOutput() public {
+        tokenA.approve(address(amm), 1_000 ether);
+        tokenB.approve(address(amm), 1_000 ether);
+        amm.addLiquidity(1_000 ether, 1_000 ether);
+        tokenB.approve(address(amm), 100 ether);
+        vm.expectRevert(
+            abi.encodeWithSelector(AMM.InsufficientOutputAmount.selector, 88.422971741112123974 ether, 90 ether)
+        );
+        amm.swapBForA(100 ether, 90 ether);
     }
 
     /// @dev Checks that only the effective input contributes to the quote.
@@ -329,7 +360,7 @@ contract TestAMM is Test {
 
         tokenA.approve(address(amm), amountToSwap);
 
-        uint256 actualAmountBOut = amm.swapAForB(amountToSwap);
+        uint256 actualAmountBOut = amm.swapAForB(amountToSwap, 0);
 
         vm.stopPrank();
 
@@ -360,9 +391,9 @@ contract TestAMM is Test {
         vm.expectRevert("Insufficient liquidity");
         amm.removeLiquidity(1);
         vm.expectRevert("Input amount must be greater than zero");
-        amm.swapAForB(0);
+        amm.swapAForB(0, 0);
         vm.expectRevert("Insufficient liquidity");
-        amm.swapBForA(1 ether);
+        amm.swapBForA(1 ether, 0);
     }
 
     /// @dev Neither zero-output swaps nor dust redemptions should consume balances.
@@ -371,13 +402,13 @@ contract TestAMM is Test {
         tokenB.approve(address(amm), 102 ether);
         amm.addLiquidity(100 ether, 100 ether);
         vm.expectRevert("Insufficient output amount");
-        amm.swapAForB(1);
-        amm.swapAForB(1 ether);
+        amm.swapAForB(1, 0);
+        amm.swapAForB(1 ether, 0);
         vm.expectRevert("Insufficient Token B amount");
         amm.removeLiquidity(1);
-        amm.swapBForA(1 ether);
+        amm.swapBForA(1 ether, 0);
         assertGt(amm.reserveB(), 100 ether);
-        amm.swapBForA(0.1 ether);
+        amm.swapBForA(0.1 ether, 0);
         vm.expectRevert("Insufficient Token A amount");
         amm.removeLiquidity(1);
         assertEq(amm.lpToken().totalSupply(), 100 ether);
@@ -389,7 +420,7 @@ contract TestAMM is Test {
         tokenB.approve(address(amm), 1 ether);
         amm.addLiquidity(1 ether, 1 ether);
         vm.expectRevert("Not enought tokens allowed");
-        amm.swapAForB(0.1 ether);
+        amm.swapAForB(0.1 ether, 0);
         assertTrue(tokenA.transfer(address(amm), 2 ether));
         assertEq(amm.reserveA(), 1 ether);
         assertEq(amm.lpToken().totalSupply(), 1 ether);
@@ -408,7 +439,7 @@ contract TestAMM is Test {
         uint256 expected = effective * 1_000 ether / (2_000 ether + effective);
         vm.expectEmit(true, true, true, true, address(amm));
         emit AMM.Swap(address(this), address(tokenB), address(tokenA), amount, expected);
-        assertEq(amm.swapBForA(amount), expected);
+        assertEq(amm.swapBForA(amount, 0), expected);
         assertEq(amm.reserveB(), 2_000 ether + amount);
     }
 }

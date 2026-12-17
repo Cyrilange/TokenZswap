@@ -1,10 +1,10 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Interface, getCreateAddress, parseEther, toBeHex } from 'ethers';
 import type { Wallet } from '../src/market';
-import { Session, sf2, steps } from './deployment';
+import { Session, WaitingForRpc, sf2, steps } from './deployment';
 import { Deployer } from './Deployer';
 import contracts from './contracts.json';
 
@@ -143,6 +143,20 @@ it('binds to Sepolia and its owner, rejecting account changes and insufficient f
   state.gas = 1n;
   await expect(session.send(0)).rejects.toThrow('estimated gas');
   expect(sent).toHaveLength(0);
+});
+
+it('keeps the previous AMM deployment separate when resuming protected swaps', async () => {
+  const { session, wallet } = fixture();
+  const legacyKey = 'tokenzswap:sepolia:v1:' + owner;
+  const legacy = JSON.stringify([toBeHex(42, 32)]);
+  localStorage.setItem(legacyKey, legacy);
+  await session.refresh();
+  expect(session.confirmed).toHaveLength(0);
+  await session.send(0);
+  const resumed = new Session(wallet, owner);
+  await resumed.refresh();
+  expect(resumed.confirmed).toHaveLength(1);
+  expect(localStorage.getItem(legacyKey)).toBe(legacy);
 });
 
 it('blocks replay and validates the original transaction when restoring progress', async () => {
@@ -318,69 +332,81 @@ it('recovers a successful SF2 transfer wrapped by a MetaMask batch', async () =>
   expect(hash).toMatch(/^0x/);
 });
 
-it('recovers a wallet batch that seeded the pool while the page waits at step eight', async () => {
-  const { wallet, state, session } = fixture();
-  for (let i = 0; i < 7; i++) {
-    await session.send(i);
+it.each([6, 7])(
+  'recovers a wallet deposit with %i confirmed steps and keeps later receipts',
+  async (index) => {
+    const { wallet, state, session } = fixture();
+    for (let i = 0; i < index; i++) {
+      await session.send(i);
+      await session.refresh();
+    }
+    await session.send(index);
+    const depositHash = session.pending;
+    state.reserve = parseEther('10000');
+    const request = wallet.request;
+    const transferA = abis
+      .get(sf2)!
+      .encodeEventLog(abis.get(sf2)!.getEvent('Transfer')!, [
+        owner,
+        amm,
+        parseEther('10000'),
+      ]);
+    const transferB = abis
+      .get(tokenB)!
+      .encodeEventLog(abis.get(tokenB)!.getEvent('Transfer')!, [
+        owner,
+        amm,
+        parseEther('10000'),
+      ]);
+    const mint = abis
+      .get(lp)!
+      .encodeEventLog(abis.get(lp)!.getEvent('Transfer')!, [
+        '0x0000000000000000000000000000000000000000',
+        owner,
+        parseEther('10000'),
+      ]);
+    const liquidity = abis
+      .get(amm)!
+      .encodeEventLog(abis.get(amm)!.getEvent('LiquidityAdded')!, [
+        owner,
+        parseEther('10000'),
+        parseEther('10000'),
+        parseEther('10000'),
+      ]);
+    wallet.request = async (args) => {
+      const result = await request(args);
+      if ((args.params as unknown[] | undefined)?.[0] !== depositHash)
+        return result;
+      if (args.method === 'eth_getTransactionByHash' && result)
+        return {
+          ...(result as object),
+          to: '0x00000000000000000000000000000000000000db',
+          input: '0x1234',
+        };
+      if (args.method === 'eth_getTransactionReceipt' && result)
+        return {
+          ...(result as object),
+          logs: [
+            { address: sf2, ...transferA },
+            { address: tokenB, ...transferB },
+            { address: lp, ...mint },
+            { address: amm, ...liquidity },
+          ],
+        };
+      return result;
+    };
     await session.refresh();
-  }
-  await session.send(7);
-  state.reserve = parseEther('10000');
-  const request = wallet.request;
-  const transferA = abis
-    .get(sf2)!
-    .encodeEventLog(abis.get(sf2)!.getEvent('Transfer')!, [
-      owner,
-      amm,
-      parseEther('10000'),
-    ]);
-  const transferB = abis
-    .get(tokenB)!
-    .encodeEventLog(abis.get(tokenB)!.getEvent('Transfer')!, [
-      owner,
-      amm,
-      parseEther('10000'),
-    ]);
-  const mint = abis
-    .get(lp)!
-    .encodeEventLog(abis.get(lp)!.getEvent('Transfer')!, [
-      '0x0000000000000000000000000000000000000000',
-      owner,
-      parseEther('10000'),
-    ]);
-  const liquidity = abis
-    .get(amm)!
-    .encodeEventLog(abis.get(amm)!.getEvent('LiquidityAdded')!, [
-      owner,
-      parseEther('10000'),
-      parseEther('10000'),
-      parseEther('10000'),
-    ]);
-  wallet.request = async (args) => {
-    const result = await request(args);
-    if (args.method === 'eth_getTransactionByHash' && result)
-      return {
-        ...(result as object),
-        to: '0x00000000000000000000000000000000000000db',
-        input: '0x1234',
-      };
-    if (args.method === 'eth_getTransactionReceipt' && result)
-      return {
-        ...(result as object),
-        logs: [
-          { address: sf2, ...transferA },
-          { address: tokenB, ...transferB },
-          { address: lp, ...mint },
-          { address: amm, ...liquidity },
-        ],
-      };
-    return result;
-  };
-  await session.refresh();
-  expect(session.confirmed).toHaveLength(8);
-  expect(session.confirmed[7]).toMatch(/^0x/);
-  expect(JSON.parse(localStorage.getItem(session.key)!)).toHaveLength(8);
-});
+    expect(session.confirmed).toHaveLength(8);
+    expect(session.confirmed[7]).toMatch(/^0x/);
+    expect(JSON.parse(localStorage.getItem(session.key)!)).toHaveLength(8);
+    await session.send(8);
+    const mintHash = session.pending;
+    const restored = new Session(wallet, owner);
+    await restored.refresh();
+    expect(restored.confirmed[8]).toBe(mintHash);
+    expect(JSON.parse(localStorage.getItem(session.key)!)[8]).toBe(mintHash);
+  },
+);
 
 it('recovers a MetaMask batch that escrowed and listed NFT zero', async () => {
   const { wallet, session } = fixture();
@@ -465,4 +491,259 @@ it('clears only an explicitly dismissed signature with no hash', async () => {
   await user.click(screen.getByText('No transaction was sent'));
   expect(await screen.findByText('Review step 1 in MetaMask')).toBeVisible();
   expect(sent).toHaveLength(0);
+});
+
+it('resumes a wrapped NFT mint and approval after reload without another signature', async () => {
+  const { wallet, session, sent } = fixture();
+  for (let i = 0; i < 8; i++) {
+    await session.send(i);
+    await session.refresh();
+  }
+  await session.send(8);
+  const abi = abis.get(nft)!;
+  const uri = abi.decodeFunctionData('safeMint', sent[8].data)[1];
+  const zero = toBeHex(0, 20);
+  const request = wallet.request;
+  let collection = nft;
+  let metadata = uri;
+  let recipient = owner;
+  let id = 0n;
+  let spender = amm;
+  wallet.request = async (args) => {
+    const [arg] = (args.params as unknown[]) ?? [];
+    if (args.method === 'eth_call' && (arg as { to: string }).to === nft)
+      return abi.encodeFunctionResult('tokenURI', [metadata]);
+    const result = await request(args);
+    const mint = arg === toBeHex(9, 32);
+    if (!mint && arg !== toBeHex(10, 32)) return result;
+    if (args.method === 'eth_getTransactionByHash')
+      return {
+        ...(result as object),
+        to: toBeHex(219, 20),
+        input: '0xcef6d209',
+      };
+    if (args.method === 'eth_getTransactionReceipt') {
+      const log = mint
+        ? abi.encodeEventLog(abi.getEvent('Transfer')!, [zero, recipient, id])
+        : abi.encodeEventLog(abi.getEvent('Approval')!, [owner, spender, id]);
+      return { ...(result as object), logs: [{ address: collection, ...log }] };
+    }
+    return result;
+  };
+  collection = tokenB;
+  await expect(session.refresh()).rejects.toThrow('step 9');
+  collection = nft;
+  recipient = amm;
+  await expect(session.refresh()).rejects.toThrow('step 9');
+  recipient = owner;
+  id = 1n;
+  await expect(session.refresh()).rejects.toThrow('step 9');
+  id = 0n;
+  metadata = 'wrong';
+  await expect(session.refresh()).rejects.toThrow('step 9');
+  metadata = uri;
+  const resumed = new Session(wallet, owner);
+  await resumed.refresh();
+  expect(resumed.confirmed).toHaveLength(9);
+  expect(sent).toHaveLength(9);
+  await resumed.send(9);
+  spender = tokenB;
+  await expect(resumed.refresh()).rejects.toThrow('step 10');
+  spender = amm;
+  await resumed.refresh();
+  expect(resumed.confirmed).toHaveLength(10);
+  await resumed.send(10);
+  await resumed.refresh();
+  expect(resumed.deployment?.nft.address).toBe(nft);
+  expect(sent).toHaveLength(11);
+});
+
+it('separates a transfer from an approval and checks both batched ERC-20 permissions', async () => {
+  const { session, wallet, sent } = fixture();
+  for (let i = 0; i < 4; i++) {
+    await session.send(i);
+    await session.refresh();
+  }
+  const request = wallet.request;
+  let wrongEvent = true;
+  wallet.request = async (args) => {
+    const result = await request(args);
+    const [arg] = (args.params as unknown[]) ?? [];
+    if (
+      !['eth_getTransactionReceipt', 'eth_getTransactionByHash'].includes(
+        args.method,
+      )
+    )
+      return result;
+    const step = Number(BigInt(String(arg)));
+    if (step < 5 || step > 7) return result;
+    if (args.method === 'eth_getTransactionByHash')
+      return {
+        ...(result as object),
+        to: toBeHex(219, 20),
+        input: '0xcef6d209',
+      };
+    const asset = step === 7 ? tokenB : sf2;
+    const abi = abis.get(asset)!;
+    const transfer = step === 5;
+    const event = transfer !== wrongEvent ? 'Transfer' : 'Approval';
+    const log = abi.encodeEventLog(abi.getEvent(event)!, [
+      owner,
+      transfer ? faucet : amm,
+      parseEther(transfer ? '100000' : '10000'),
+    ]);
+    return { ...(result as object), logs: [{ address: asset, ...log }] };
+  };
+  for (let i = 4; i < 7; i++) {
+    await session.send(i);
+    wrongEvent = true;
+    await expect(session.refresh()).rejects.toThrow('does not match');
+    wrongEvent = false;
+    await session.refresh();
+  }
+  const restored = new Session(wallet, owner);
+  await restored.refresh();
+  expect(restored.confirmed).toHaveLength(7);
+  expect(sent).toHaveLength(7);
+});
+
+it('waits through RPC lag and restores a receipt without sending twice', async () => {
+  const { wallet, session, sent } = fixture();
+  await session.send(0);
+  const request = wallet.request;
+  let phase = 0;
+  wallet.request = async (args) => {
+    if (args.method === 'eth_getTransactionByHash') {
+      const result = await request(args);
+      if (phase === 0) return null;
+      if (phase === 1) return { ...result, blockHash: null };
+      if (phase === 2) throw new Error('Failed to fetch');
+      if (phase === 3) return { ...result, blockHash: '0xdead' };
+    }
+    return request(args);
+  };
+  for (phase = 0; phase < 3; phase++) {
+    await expect(session.refresh()).rejects.toBeInstanceOf(WaitingForRpc);
+    expect(session.confirmed).toHaveLength(0);
+    expect(session.pending).toBe(toBeHex(1, 32));
+  }
+  await expect(session.refresh()).rejects.toThrow('does not match');
+  phase++;
+  await session.refresh();
+  expect(session.confirmed).toHaveLength(1);
+  expect(sent).toHaveLength(1);
+});
+
+it.each([8, 9, 10])(
+  'finds a missing NFT receipt after %i steps and verifies it before saving',
+  async (index) => {
+    const { session, wallet, sent } = fixture();
+    for (let i = 0; i < index; i++) {
+      await session.send(i);
+      await session.refresh();
+    }
+    await session.send(index);
+    const actual = session.pending!;
+    const missing = index === 9 ? 'signing' : toBeHex(55, 32);
+    localStorage.setItem(
+      session.key,
+      JSON.stringify([...session.confirmed, missing]),
+    );
+    const nftAbi = abis.get(nft)!;
+    const poolAbi = abis.get(amm)!;
+    const transfer = {
+      address: nft,
+      ...nftAbi.encodeEventLog(
+        nftAbi.getEvent('Transfer')!,
+        index === 8 ? [toBeHex(0, 20), owner, 0n] : [owner, amm, 0n],
+      ),
+    };
+    const approval = {
+      address: nft,
+      ...nftAbi.encodeEventLog(nftAbi.getEvent('Approval')!, [owner, amm, 0n]),
+    };
+    const listing = {
+      address: amm,
+      ...poolAbi.encodeEventLog(poolAbi.getEvent('NFTListed')!, [
+        0n,
+        owner,
+        nft,
+        0n,
+        tokenB,
+        parseEther('25'),
+      ]),
+    };
+    const logs =
+      index === 8 ? [transfer] : index === 9 ? [approval] : [listing, transfer];
+    const request = wallet.request;
+    let count = 0;
+    let valid = false;
+    wallet.request = async (args) => {
+      const [arg] = (args.params as unknown[]) ?? [];
+      if (args.method === 'eth_blockNumber') return '0x100';
+      if (args.method === 'eth_getLogs') {
+        expect(arg).toEqual({
+          address: logs[0].address,
+          topics: logs[0].topics,
+          fromBlock: '0x81',
+          toBlock: '0x100',
+        });
+        return [
+          { transactionHash: actual, removed: true },
+          ...Array(count).fill({ transactionHash: actual }),
+        ];
+      }
+      if (args.method === 'eth_call' && (arg as { to: string }).to === nft)
+        return nftAbi.encodeFunctionResult('tokenURI', [
+          nftAbi.decodeFunctionData('safeMint', sent[8].data)[1],
+        ]);
+      const result = await request(args);
+      if (args.method === 'eth_getTransactionReceipt' && arg === actual)
+        return { ...result, logs: valid ? logs : [] };
+      return result;
+    };
+    for (count of [0, 2, 1]) {
+      await session.refresh();
+      expect(session.pending).toBe(missing);
+    }
+    valid = true;
+    await session.refresh();
+    expect(session.confirmed[index]).toBe(actual);
+    expect(JSON.parse(localStorage.getItem(session.key)!)[index]).toBe(actual);
+    expect(sent).toHaveLength(index + 1);
+  },
+);
+
+it('polls through three minutes of missing transaction data without another send', async () => {
+  const { wallet, sent } = fixture();
+  const request = wallet.request;
+  let indexed = false;
+  wallet.request = async (args) =>
+    args.method === 'eth_getTransactionByHash' && !indexed
+      ? null
+      : request(args);
+  inject(wallet);
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  try {
+    const user = userEvent.setup();
+    render(<Deployer />);
+    await user.click(screen.getByText('Connect wallet'));
+    await user.click(await screen.findByRole('button', { name: 'MetaMask' }));
+    await user.click(await screen.findByText('Review step 1 in MetaMask'));
+    await user.click(await screen.findByText('Refresh status'));
+    expect(await screen.findByText(/Sepolia data is delayed/)).toBeVisible();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(180000);
+    });
+    expect(screen.getByText(/Sepolia data is delayed/)).toBeVisible();
+    expect(screen.queryByText(/does not match/)).not.toBeInTheDocument();
+    indexed = true;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(8000);
+    });
+    expect(screen.getByText('Review step 2 in MetaMask')).toBeVisible();
+    expect(sent).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
 });

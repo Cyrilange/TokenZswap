@@ -1,4 +1,11 @@
-import { Interface, getCreateAddress, isHexString, parseEther } from 'ethers';
+import {
+  ZeroAddress,
+  Interface,
+  getCreateAddress,
+  isHexString,
+  parseEther,
+  toQuantity,
+} from 'ethers';
 import { address, walletState } from '../src/market';
 import type { Deployment, Wallet } from '../src/market';
 import contracts from './contracts.json';
@@ -29,6 +36,43 @@ type Transaction = {
   blockHash: string;
   hash: string;
 };
+
+/** A read can be retried without repeating the user's wallet request. */
+export class WaitingForRpc extends Error {}
+
+/** Bound individual reads and distinguish transport failures from wallet refusals. */
+async function rpcRead(
+  wallet: Wallet,
+  request: Parameters<Wallet['request']>[0],
+) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      wallet.request(request),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new WaitingForRpc('The RPC read timed out.')),
+          15000,
+        );
+      }),
+    ]);
+  } catch (error) {
+    const { code, message } = (error ?? {}) as {
+      code?: number;
+      message?: string;
+    };
+    if (
+      [429, 4900, -32005, -32603].includes(code ?? 0) ||
+      /timed? out|timeout|failed to fetch|network error|rate limit|too many requests/i.test(
+        message ?? '',
+      )
+    )
+      throw new WaitingForRpc('Sepolia is temporarily unavailable.');
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export const steps = [
   'Deploy TKB · 1,000,000 to your account',
@@ -116,6 +160,109 @@ async function read(
   return abi.decodeFunctionResult(method, result);
 }
 
+/** Require the exact emitting contract, event signature, indexed fields and data. */
+function hasEvent(
+  receipt: Receipt,
+  emitter: string,
+  asset: Asset,
+  event: string,
+  args: readonly unknown[],
+) {
+  const abi = new Interface(contracts[asset].abi);
+  const expected = abi.encodeEventLog(abi.getEvent(event)!, args);
+  return (receipt.logs ?? []).some(
+    (log) =>
+      address(log.address) === emitter &&
+      log.data.toLowerCase() === expected.data &&
+      log.topics.length === expected.topics.length &&
+      log.topics.every(
+        (topic, i) => topic.toLowerCase() === expected.topics[i],
+      ),
+  );
+}
+
+/** Verify wallet-wrapped calls by their on-chain effects. A combined approval and deposit covers two steps. */
+async function batchSteps(
+  wallet: Wallet,
+  owner: string,
+  known: Addresses,
+  index: number,
+  receipt: Receipt,
+) {
+  if (index < creates.length || BigInt(receipt.status) !== 1n) return 0;
+  const pool = required(known.amm);
+  const tokenB = required(known.tokenB);
+  const nft = required(known.nft);
+  switch (index) {
+    case 4:
+      return Number(
+        hasEvent(receipt, sf2, 'tokenA', 'Transfer', [
+          owner,
+          required(known.sf2Faucet),
+          stock,
+        ]),
+      );
+    case 5:
+      return Number(
+        hasEvent(receipt, sf2, 'tokenA', 'Approval', [owner, pool, reserve]),
+      );
+    case 6:
+    case 7: {
+      if (
+        hasEvent(receipt, pool, 'amm', 'LiquidityAdded', [
+          owner,
+          reserve,
+          reserve,
+          reserve,
+        ]) &&
+        hasEvent(receipt, sf2, 'tokenA', 'Transfer', [owner, pool, reserve]) &&
+        hasEvent(receipt, tokenB, 'tokenB', 'Transfer', [owner, pool, reserve])
+      ) {
+        const [lp] = await read(wallet, known, 'amm', 'lpToken');
+        if (
+          hasEvent(receipt, address(lp), 'lp', 'Transfer', [
+            ZeroAddress,
+            owner,
+            reserve,
+          ])
+        )
+          return index === 6 ? 2 : 1;
+        return 0;
+      }
+      return Number(
+        index === 6 &&
+          hasEvent(receipt, tokenB, 'tokenB', 'Approval', [
+            owner,
+            pool,
+            reserve,
+          ]),
+      );
+    }
+    case 8:
+      return Number(
+        hasEvent(receipt, nft, 'nft', 'Transfer', [ZeroAddress, owner, 0n]) &&
+          (await read(wallet, known, 'nft', 'tokenURI', [0n]))[0] === uri,
+      );
+    case 9:
+      return Number(
+        hasEvent(receipt, nft, 'nft', 'Approval', [owner, pool, 0n]),
+      );
+    case 10:
+      return Number(
+        hasEvent(receipt, pool, 'amm', 'NFTListed', [
+          0n,
+          owner,
+          nft,
+          0n,
+          tokenB,
+          parseEther('25'),
+        ]) && hasEvent(receipt, nft, 'nft', 'Transfer', [owner, pool, 0n]),
+      );
+    default:
+      return 0;
+  }
+}
+
 /** Rebuild the deployment from the wallet's chain, never trusting browser-supplied addresses. */
 async function verify(
   wallet: Wallet,
@@ -129,150 +276,31 @@ async function verify(
     method: 'eth_getTransactionByHash',
     params: [hash],
   });
+  if (!tx || !tx.blockHash || !receipt.blockHash || receipt.status == null)
+    throw new WaitingForRpc('The node is still indexing the transaction.');
   const expected = order(index, owner, known);
   const directCall =
-    (tx?.to ? address(tx.to) : undefined) === expected.to &&
-    tx?.input.toLowerCase() === expected.data.toLowerCase();
-  const bundledSf2Transfer =
-    index === 4 &&
-    BigInt(receipt.status) === 1n &&
-    (receipt.logs ?? []).some((log) => {
-      if (address(log.address) !== sf2) return false;
-      try {
-        const [from, to, amount] = new Interface(contracts.tokenA.abi).parseLog(
-          { topics: log.topics, data: log.data },
-        )!.args;
-        return (
-          address(from) === owner &&
-          address(to) === known.sf2Faucet &&
-          amount === stock
-        );
-      } catch {
-        return false;
-      }
-    });
-  let bundledLiquidity = false;
-  if ((index === 6 || index === 7) && BigInt(receipt.status) === 1n) {
-    const ammInterface = new Interface(contracts.amm.abi);
-    const tokenAInterface = new Interface(contracts.tokenA.abi);
-    const tokenBInterface = new Interface(contracts.tokenB.abi);
-    const [lpAddress] = await read(wallet, known, 'amm', 'lpToken');
-    let liquidityEvent = false;
-    let tokenATransfer = false;
-    let tokenBTransfer = false;
-    let lpMint = false;
-    for (const log of receipt.logs ?? []) {
-      try {
-        if (address(log.address) === known.amm) {
-          const parsed = ammInterface.parseLog({
-            topics: log.topics,
-            data: log.data,
-          });
-          if (parsed?.name === 'LiquidityAdded') {
-            const [provider, amountA, amountB, liquidity] = parsed.args;
-            liquidityEvent =
-              address(provider) === owner &&
-              amountA === reserve &&
-              amountB === reserve &&
-              liquidity === reserve;
-          }
-        } else if (address(log.address) === sf2) {
-          const parsed = tokenAInterface.parseLog({
-            topics: log.topics,
-            data: log.data,
-          });
-          tokenATransfer ||=
-            parsed?.name === 'Transfer' &&
-            address(parsed.args[0]) === owner &&
-            address(parsed.args[1]) === known.amm &&
-            parsed.args[2] === reserve;
-        } else if (address(log.address) === known.tokenB) {
-          const parsed = tokenBInterface.parseLog({
-            topics: log.topics,
-            data: log.data,
-          });
-          tokenBTransfer ||=
-            parsed?.name === 'Transfer' &&
-            address(parsed.args[0]) === owner &&
-            address(parsed.args[1]) === known.amm &&
-            parsed.args[2] === reserve;
-        } else if (address(log.address) === address(lpAddress)) {
-          const parsed = new Interface(contracts.lp.abi).parseLog({
-            topics: log.topics,
-            data: log.data,
-          });
-          lpMint ||=
-            parsed?.name === 'Transfer' &&
-            String(parsed.args[0]).toLowerCase() ===
-              '0x0000000000000000000000000000000000000000' &&
-            address(parsed.args[1]) === owner &&
-            parsed.args[2] === reserve;
-        }
-      } catch {
-        continue;
-      }
-    }
-    bundledLiquidity =
-      liquidityEvent && tokenATransfer && tokenBTransfer && lpMint;
-  }
-  let bundledListing = false;
-  if (index === 10 && BigInt(receipt.status) === 1n) {
-    const ammInterface = new Interface(contracts.amm.abi);
-    const nftInterface = new Interface(contracts.nft.abi);
-    let listingEvent = false;
-    let escrowTransfer = false;
-    for (const log of receipt.logs ?? []) {
-      try {
-        if (address(log.address) === known.amm) {
-          const parsed = ammInterface.parseLog({
-            topics: log.topics,
-            data: log.data,
-          });
-          if (parsed?.name === 'NFTListed') {
-            const [, seller, nftContract, tokenId, paymentToken, price] =
-              parsed.args;
-            listingEvent =
-              address(seller) === owner &&
-              address(nftContract) === known.nft &&
-              tokenId === 0n &&
-              address(paymentToken) === known.tokenB &&
-              price === parseEther('25');
-          }
-        } else if (address(log.address) === known.nft) {
-          const parsed = nftInterface.parseLog({
-            topics: log.topics,
-            data: log.data,
-          });
-          escrowTransfer ||=
-            parsed?.name === 'Transfer' &&
-            address(parsed.args[0]) === owner &&
-            address(parsed.args[1]) === known.amm &&
-            parsed.args[2] === 0n;
-        }
-      } catch {
-        continue;
-      }
-    }
-    bundledListing = listingEvent && escrowTransfer;
-  }
+    (tx.to ? address(tx.to) : undefined) === expected.to &&
+    tx.input.toLowerCase() === expected.data.toLowerCase();
   if (
-    !tx ||
-    tx.hash !== hash ||
-    receipt.transactionHash !== hash ||
-    tx.blockHash !== receipt.blockHash ||
+    tx.hash.toLowerCase() !== hash.toLowerCase() ||
+    receipt.transactionHash.toLowerCase() !== hash.toLowerCase() ||
+    tx.blockHash.toLowerCase() !== receipt.blockHash.toLowerCase() ||
     address(tx.from) !== owner ||
-    (!directCall &&
-      !bundledSf2Transfer &&
-      !bundledLiquidity &&
-      !bundledListing) ||
     BigInt(tx.value) !== 0n
   ) {
     throw new Error(
-      'Transaction does not match the deployment plan. Stop and inspect the receipt.',
+      `Transaction does not match step ${index + 1}. Verify the sender, value and receipt.`,
     );
   }
-  if (bundledLiquidity) return index === 6 ? 2 : 1;
-  if (bundledListing) return 1;
+  if (!directCall) {
+    const covered = await batchSteps(wallet, owner, known, index, receipt);
+    if (!covered)
+      throw new Error(
+        `Transaction does not match step ${index + 1} (${steps[index]}). Check the receipt before retrying.`,
+      );
+    return covered;
+  }
   if (index < creates.length && BigInt(receipt.status) === 1n) {
     const created = getCreateAddress({ from: owner, nonce: BigInt(tx.nonce) });
     if (
@@ -329,7 +357,7 @@ async function manifest(
   };
 }
 
-/** One checkpoint per owner. Only public transaction hashes are persisted. */
+/** Separate checkpoints by owner and deployment version. Only public transaction hashes are persisted. */
 export class Session {
   readonly key: string;
   readonly known: Addresses = { tokenA: sf2 };
@@ -344,7 +372,14 @@ export class Session {
     readonly wallet: Wallet,
     readonly owner: string,
   ) {
-    this.key = 'tokenzswap:sepolia:v1:' + owner;
+    // Never time out or repeat a signature request. Only reads use the bounded RPC adapter.
+    this.wallet = {
+      request: (request) =>
+        request.method === 'eth_sendTransaction'
+          ? wallet.request(request)
+          : rpcRead(wallet, request),
+    };
+    this.key = 'tokenzswap:sepolia:v2:' + owner;
   }
 
   /** Permit only a contiguous confirmed prefix and at most one outstanding signature. */
@@ -374,6 +409,53 @@ export class Session {
     this.pending = hash;
   }
 
+  /** Locate a unique replacement for a missing NFT receipt in the last 128 blocks. */
+  private async findNftReceipt(index: number, pending: string) {
+    const pool = required(this.known.amm);
+    const nft = required(this.known.nft);
+    const listing = index === 10;
+    const abi = new Interface(contracts[listing ? 'amm' : 'nft'].abi);
+    const topics = listing
+      ? abi.encodeFilterTopics('NFTListed', [0n, this.owner, nft])
+      : index === 8
+        ? abi.encodeFilterTopics('Transfer', [ZeroAddress, this.owner, 0n])
+        : abi.encodeFilterTopics('Approval', [this.owner, pool, 0n]);
+    const tip = BigInt(
+      await this.wallet.request({ method: 'eth_blockNumber' }),
+    );
+    const logs: { transactionHash: string; removed?: boolean }[] =
+      await this.wallet.request({
+        method: 'eth_getLogs',
+        params: [
+          {
+            address: listing ? pool : nft,
+            topics,
+            fromBlock: toQuantity(tip > 127n ? tip - 127n : 0n),
+            toBlock: toQuantity(tip),
+          },
+        ],
+      });
+    const matches = logs.filter((log) => !log.removed);
+    if (matches.length !== 1) return;
+    const hash = matches[0].transactionHash;
+    if (!isHexString(hash, 32) || hash === pending) return;
+    const receipt: Receipt | null = await this.wallet.request({
+      method: 'eth_getTransactionReceipt',
+      params: [hash],
+    });
+    if (
+      !receipt ||
+      !(await batchSteps(this.wallet, this.owner, this.known, index, receipt))
+    )
+      return;
+    await verify(this.wallet, this.owner, this.known, index, hash, receipt);
+    await checkWallet(this.wallet, this.owner);
+    if (this.history()[index] !== pending)
+      throw new Error('Another tab changed progress. Refresh first.');
+    this.save(hash);
+    return hash;
+  }
+
   /** Refresh confirmations and balances. A mined revert can be explicitly retried. */
   async refresh() {
     await checkWallet(this.wallet, this.owner);
@@ -386,14 +468,23 @@ export class Session {
       const index = this.confirmed.length;
       const hash = hashes[index];
       this.pending = hash;
-      if (hash === 'signing') break;
-      const receipt: Receipt | null = await this.wallet.request({
-        method: 'eth_getTransactionReceipt',
-        params: [hash],
-      });
+      const receipt: Receipt | null =
+        hash === 'signing'
+          ? null
+          : await this.wallet.request({
+              method: 'eth_getTransactionReceipt',
+              params: [hash],
+            });
       if (!receipt) {
         if (index + 1 !== hashes.length)
-          throw new Error('Earlier receipt unavailable. Check your RPC.');
+          throw new WaitingForRpc('Earlier receipt unavailable.');
+        if (index >= 8) {
+          const recovered = await this.findNftReceipt(index, hash);
+          if (recovered) {
+            this.confirmed.push(recovered);
+            this.pending = undefined;
+          }
+        }
         break;
       }
       const covered = await verify(
@@ -413,7 +504,8 @@ export class Session {
       this.confirmed.push(hash);
       if (covered === 2) this.confirmed.push(hash);
       this.pending = undefined;
-      if (covered === 2) this.save();
+      // Replaying a saved two-step receipt must preserve subsequent hashes.
+      if (covered === 2 && index + 1 === hashes.length) this.save();
     }
     this.balance = (
       await read(this.wallet, this.known, 'tokenA', 'balanceOf', [this.owner])
@@ -458,7 +550,8 @@ export class Session {
         method: 'eth_getTransactionReceipt',
         params: [hash],
       });
-      if (!receipt || BigInt(receipt.status) !== 1n)
+      if (!receipt) throw new WaitingForRpc('Previous receipt unavailable.');
+      if (BigInt(receipt.status) !== 1n)
         throw new Error(
           'Previous confirmation missing. Reconnect and verify the chain.',
         );

@@ -48,7 +48,7 @@
     "lib/openzeppelin-contracts/contracts/utils/math/Math.sol": "0x59973a93b1f983f94e10529f46ca46544a9fec2b5f56fb1390bbe9e0dc79f857",
     "lib/openzeppelin-contracts/contracts/utils/math/SafeCast.sol": "0xc8cae21c9ae4a46e5162ff9bf5b351d6fa6a6eba72d515f3bc1bdfeda7fdf083",
     "lib/openzeppelin-contracts/contracts/utils/math/SignedMath.sol": "0xb1970fac7b64e6c09611e6691791e848d5e3fe410fa5899e7df2e0afd77a99e3",
-    "src/AMM.sol": "0xa0b387e579f564827d4b0bc320a191e057a470588bf8a3c79444e70a6e0e985e",
+    "src/AMM.sol": "0x1378dad3baf4b39483a5921add3d5b814a9f9d7e64e38048bd0a6c767c2b8f9c",
     "src/LPToken.sol": "0x9059824660a1d900019cb209d3e5108b69eb2e0f8727cf41eb969b577dfa3ffb",
     "src/SF2Faucet.sol": "0x5ebd06c5449775bd136d456ebfbb74e8a8cbce7814dd3ee76d594ab0cb19b70a",
     "src/TestNFT.sol": "0x2446a3887dd71d0e5eb375a5b35192b87364ef9c4357cf860db9a88e2b0983ef",

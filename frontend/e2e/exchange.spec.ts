@@ -111,6 +111,8 @@ test('wallet swaps, deposits, withdraws, buys, lists, and cancels', async ({
 
   await page.getByRole('textbox', { name: 'You pay' }).fill('100');
   await expect(page.getByRole('button', { name: 'Swap tokens' })).toBeEnabled();
+  await expect(page.getByText('Minimum received 95.107457 TKB')).toBeVisible();
+  await expect(page.getByLabel('Maximum slippage')).toHaveValue('1');
   await page.getByRole('heading', { name: 'Swap tokens' }).click();
   await expect(page.getByText('0.96%', { exact: true })).toBeVisible();
   await expect(page.getByText('3 SF2', { exact: true })).toBeVisible();

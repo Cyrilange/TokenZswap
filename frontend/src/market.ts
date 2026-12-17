@@ -162,6 +162,29 @@ export function quoteSwap(amount: bigint, side: TokenSide, pool: Pool): bigint {
   return previewSwap(amount, side, pool)?.received ?? 0n;
 }
 
+/** Parse a user-entered percentage to basis points without floating-point arithmetic. */
+export function parseSlippageBps(value: string): bigint {
+  const text = value.trim();
+  if (!/^\d+(?:\.\d{1,2})?$/.test(text))
+    throw new Error(
+      'Enter slippage from 0 to 50% with at most two decimal places.',
+    );
+  const [whole, fraction = ''] = text.split('.');
+  const bps = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0'));
+  if (bps > 5_000n) throw new Error('Slippage cannot exceed 50%.');
+  return bps;
+}
+
+/** Calculate the minimum received amount using integer basis points. */
+export function minimumOutput(
+  quotedOutput: bigint,
+  slippageBps: bigint,
+): bigint {
+  if (quotedOutput <= 0n || slippageBps < 0n || slippageBps > 5_000n)
+    throw new Error('Invalid quote or slippage tolerance.');
+  return (quotedOutput * (10_000n - slippageBps)) / 10_000n;
+}
+
 type ProviderFailure = {
   code?: string | number;
   reason?: string;
@@ -440,6 +463,10 @@ export function createMarket(
 
   return {
     canFundLocally: Boolean(fundingUrl),
+    /** True when this deployed AMM exposes minimum-output arguments on both swaps. */
+    supportsSlippage: ['swapAForB', 'swapBForA'].every(
+      (name) => (amm.interface?.getFunction(name)?.inputs.length ?? 0) === 2,
+    ),
     /** Fetch a read-only AMM history page after checking the active account and chain. */
     async getHistory(before?: number) {
       await checkWallet();
@@ -577,12 +604,27 @@ export function createMarket(
       );
     },
     /** Approves the input and sends the selected direction's AMM swap. */
-    async swap(side: TokenSide, amount: bigint, report: ReportStatus) {
+    async swap(
+      side: TokenSide,
+      amount: bigint,
+      minOutput: bigint,
+      report: ReportStatus,
+    ) {
+      if (
+        (amm.interface?.getFunction(side === 'A' ? 'swapAForB' : 'swapBForA')
+          ?.inputs.length ?? 0) !== 2
+      )
+        throw new Error(
+          'This AMM deployment does not support minimum-output protection. The owner must deploy the updated AMM before swaps are available.',
+        );
       await approve(side, amount, report);
       await submit('Swap tokens', report, (signer) =>
         amm
           .connect(signer)
-          .getFunction(side === 'A' ? 'swapAForB' : 'swapBForA')(amount),
+          .getFunction(side === 'A' ? 'swapAForB' : 'swapBForA')(
+          amount,
+          minOutput,
+        ),
       );
     },
     /** Approves both maximum inputs and submits a proportional liquidity deposit. */
