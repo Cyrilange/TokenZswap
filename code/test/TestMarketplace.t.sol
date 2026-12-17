@@ -83,6 +83,32 @@ contract TestMarketplace is Test {
         amm.buyNFT(id);
     }
 
+    /// @dev Escrow, cancellation and settlement work even when no swap can be priced.
+    function testMarketplaceWorksWithoutLiquidity() public {
+        amm = new AMM(address(tokenA), address(tokenB));
+        uint256 first = _list(address(tokenA));
+        assertEq(nft.ownerOf(0), address(amm));
+        vm.prank(seller);
+        amm.cancelListing(first);
+        assertEq(nft.ownerOf(0), seller);
+        _assertActive(first, false);
+
+        uint256 second = _list(address(tokenB));
+        assertEq(nft.ownerOf(0), address(amm));
+        vm.startPrank(buyer);
+        tokenB.approve(address(amm), PRICE);
+        amm.buyNFT(second);
+        vm.stopPrank();
+
+        _assertActive(second, false);
+        assertEq(nft.ownerOf(0), buyer);
+        assertEq(tokenB.balanceOf(seller), PRICE);
+        assertEq(tokenB.balanceOf(buyer), 0);
+        assertEq(amm.reserveA(), 0);
+        assertEq(amm.reserveB(), 0);
+        assertEq(amm.lpToken().totalSupply(), 0);
+    }
+
     /// @dev Only the seller can cancel, and relisting gets a new ID with fresh terms.
     function testCancellationReturnsNFTAndOldIdStaysClosed() public {
         uint256 id = _list(address(tokenA));
@@ -217,7 +243,7 @@ contract CallbackBuyer {
 
     /// @dev Accepts the NFT after probing a second state-changing entry point.
     function onERC721Received(address operator, address, uint256, bytes calldata) external returns (bytes4) {
-        try AMM(operator).swapAForB(1 ether) {
+        try AMM(operator).swapAForB(1 ether, 0) {
             revert("Unexpected nested swap");
         } catch (bytes memory reason) {
             blocked = keccak256(reason)

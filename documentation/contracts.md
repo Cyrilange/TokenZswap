@@ -54,7 +54,7 @@ For supply `S` and reserves `x,y`, a balanced deposit mints `L = min(floor(maxA 
 
 ## Reading price impact and history
 
-[previewSwap](../frontend/src/market.ts) uses the same integer effective input `e` as the AMM. The pre-trade marginal rate is `y / x`. The curve gives an average execution rate of `y / (x + e)` before final output rounding. Their relative difference is `e / (x + e)`. The UI rounds this fraction to the nearest basis point and labels extremes below 0.01% or above 99.99%. The separate fee amount is `input - e`, which includes the input rounding remainder. Neither value sets a minimum output.
+[previewSwap](../frontend/src/market.ts) uses the same integer effective input `e` as the AMM. The pre-trade marginal rate is `y / x`. The curve gives an average execution rate of `y / (x + e)` before final output rounding. Their relative difference is `e / (x + e)`. The UI rounds this fraction to the nearest basis point and labels extremes below 0.01% or above 99.99%. The separate fee amount is `input - e`, which includes the input rounding remainder. The interface defaults to 100 basis points and accepts a maximum tolerance of 5,000 basis points (50%). It sets the contract minimum to `floor(quotedOutput × (10,000 − toleranceBps) / 10,000)`. Both swap entry points reject a smaller actual output before transferring tokens or changing reserves. The existing Sepolia AMM has the old one-argument swap ABI. The frontend must not submit swaps to it until a new AMM is deployed.
 
 [readHistory](../frontend/src/history.ts) requests logs from the configured AMM only. It sorts by descending block and log index, reads the two closing reserves at the same end block, and checks its hash again before returning. To recover earlier closes, it subtracts each signed reserve change. A swap adds its full input and removes its output. Deposits add both amounts, withdrawals subtract both, and marketplace events have zero deltas. Only the last state per block is plotted. Missing liquidity leaves a gap in spot price.
 
@@ -87,10 +87,16 @@ sequenceDiagram
 
 The payment goes directly from buyer to seller. If payment or delivery fails, the transaction reverts and the NFT stays listed. Sales and cancellations leave pool balances, reserves, and LP supply untouched. `NFTListed`, `NFTPurchased`, and `NFTListingCancelled` record lifecycle changes.
 
+The [marketplace tests](../code/test/TestMarketplace.t.sol) check two cases. With liquidity, purchases in either currency leave the AMM's token balances, reserves and LP supply unchanged. With an empty pool, `testMarketplaceWorksWithoutLiquidity` lists and cancels an SF2 offer, then sells the same NFT for TKB. Both reserves and the LP supply remain zero. Run the suite from the repository root.
+
+```sh
+(cd code && forge test --match-contract TestMarketplace -vv)
+```
+
 ## Known limitations
 
 - This deployment supports a single pair of standard ERC-20 tokens. Fee-on-transfer and rebasing tokens are unsupported. Direct ERC-20 transfers to the AMM are excluded from reserves.
-- Swap entry points currently accept only an input amount. They have no minimum-output or deadline protection. Very small inputs or withdrawals can round to zero and revert.
+- New AMM swap entry points accept an input and a caller-selected minimum output. They have no deadline. The currently deployed Sepolia AMM still has its original one-argument swap entry points and must be redeployed before the UI can safely use swaps there. Very small inputs or withdrawals can round to zero and revert.
 - The AMM rejects unsolicited ERC-721 safe transfers. An ERC-721 `transferFrom` bypasses the receiver hook, and the pool has no recovery path for NFTs sent that way.
 - Marketplace clients must page through listing IDs or index events to show open listings. Clients should verify the collection address and token metadata before purchase.
 - SF2 retains its original owner-only mint authority. TKB has no overall supply cap. The demo NFT owner alone can mint. Faucet cooldowns are per address, so many accounts can exhaust the SF2 inventory. Timing is approximate and unsuitable for production rate limits.

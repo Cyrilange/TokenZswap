@@ -329,7 +329,7 @@ async function manifest(
   };
 }
 
-/** One checkpoint per owner. Only public transaction hashes are persisted. */
+/** Separate checkpoints by owner and deployment version. Only public transaction hashes are persisted. */
 export class Session {
   readonly key: string;
   readonly known: Addresses = { tokenA: sf2 };
@@ -344,7 +344,7 @@ export class Session {
     readonly wallet: Wallet,
     readonly owner: string,
   ) {
-    this.key = 'tokenzswap:sepolia:v1:' + owner;
+    this.key = 'tokenzswap:sepolia:v2:' + owner;
   }
 
   /** Permit only a contiguous confirmed prefix and at most one outstanding signature. */

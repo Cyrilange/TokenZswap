@@ -8,6 +8,8 @@ Run commands from the repository root, next to the Makefile. Use test wallets on
 | Deploy and test locally on Anvil                 | `make up`     |
 | Create a new Sepolia pool with the project owner | `make deploy` |
 
+For the full evaluation, go to [Anvil setup](#2-deploy-locally-on-anvil) first. Use the existing Sepolia pool to show the public deployment. The current interface disables swaps on that pool.
+
 ## 1. Open the school demo
 
 You need GNU Make, Python 3.10+, Docker with Compose, internet access and MetaMask.
@@ -19,13 +21,15 @@ make demo
 1. Open [TokenZswap](http://127.0.0.1:8080) and click **Connect wallet**.
 2. Select **Ethereum Sepolia** (chain ID `11155111`). You need Sepolia ETH for gas.
 3. Click **Claim SF2** and **Claim TKB**. Wait for each confirmation.
-4. Open **Swap**, enter an amount and check the estimated output and price impact.
+4. Open **Swap** to inspect the quote, price impact and minimum received amount. The current Sepolia AMM uses an older contract interface without minimum-output protection, so the updated frontend disables swap submission there. Use `make up` to demonstrate protected swaps on Anvil.
 
 This uses the [existing AMM](https://sepolia.etherscan.io/address/0x974FC682cd619433DfFB3038bBC7aB7C78CdD7A1). No deployment is required. Other users may have changed the reserves or purchased the demo NFT.
 
+Protected Sepolia swaps require the project owner to deploy an updated AMM, seed its pool, publish the matching manifest and frontend, and authorize those public testnet transactions. Until then, use Anvil for executable swap demonstrations.
+
 ## 2. Deploy locally on Anvil
 
-For a repeatable demonstration, install Foundry alongside the tools above. Run this command in a fresh checkout with no running project containers.
+For a repeatable demonstration, use GNU Make, Python 3.10+, Docker with Compose, Foundry and a test wallet. Allow network access for the first build. Run this command in a fresh checkout with no running project containers.
 
 ```sh
 make up
@@ -35,9 +39,13 @@ Open [TokenZswap](http://127.0.0.1:8080), connect MetaMask and select **Anvil Lo
 
 A fresh deployment starts with **10,000 SF2 and 10,000 TKB** in the pool and **NFT #0 listed for 25 TKB**. Use the [two-wallet walkthrough](../README.md#evaluation-walkthrough) to test the exchange.
 
+If the initial NFT has already sold or the local swap panel reports an older AMM, run `make deploy-local` with Anvil running. Reload the page and claim tokens from the new contracts.
+
 Run `make down` to stop Docker services. This discards the in-memory Anvil chain. Sepolia contracts remain available.
 
 ## 3. Create a new Sepolia pool only if requested
+
+The protected AMM uses a separate browser checkpoint (v2). The wizard leaves the previous deployment history (v1) intact. If an earlier deployment is unfinished, check pending transactions in MetaMask and resume with its original code before starting a new pool. Keep the same browser profile and URL throughout the new deployment.
 
 The project owner needs Node.js 22.22.0, npm, GNU Make and MetaMask with the **SF2 owner account**, at least **110,000 SF2** and enough Sepolia ETH for 11 transactions. The owner signs on their own device. Never share a private key or recovery phrase.
 

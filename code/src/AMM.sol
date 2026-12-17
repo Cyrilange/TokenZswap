@@ -60,6 +60,7 @@ contract AMM is IERC721Receiver, ReentrancyGuard {
     error NotListingSeller(uint256 listingId);
     error UnexpectedNFTTransfer();
     error MinimumLiquidityNotMet(uint256 actual, uint256 minimum);
+    error InsufficientOutputAmount(uint256 actual, uint256 minimum);
 
     /// @notice Emitted after the pool mints LP tokens for a deposit.
     event LiquidityAdded(address indexed provider, uint256 amountA, uint256 amountB, uint256 liquidity);
@@ -174,11 +175,13 @@ contract AMM is IERC721Receiver, ReentrancyGuard {
         emit LiquidityRemoved(msg.sender, amountA, amountB, liquidity);
     }
 
-    /// @notice Swaps approved Token A for Token B. The 3% input fee stays in the pool.
+    /// @notice Swaps approved Token A for Token B if the caller's minimum is met.
     /// @param amountAIn Token A paid by the caller.
+    /// @param minAmountBOut Minimum Token B accepted by the caller.
     /// @return amountBOut Token B sent to the caller.
-    function swapAForB(uint256 amountAIn) external nonReentrant returns (uint256 amountBOut) {
+    function swapAForB(uint256 amountAIn, uint256 minAmountBOut) external nonReentrant returns (uint256 amountBOut) {
         amountBOut = _swapOutput(amountAIn, reserveA, reserveB);
+        if (amountBOut < minAmountBOut) revert InsufficientOutputAmount(amountBOut, minAmountBOut);
         tokenA.safeTransferFrom(msg.sender, address(this), amountAIn);
         reserveA += amountAIn;
         reserveB -= amountBOut;
@@ -186,11 +189,13 @@ contract AMM is IERC721Receiver, ReentrancyGuard {
         emit Swap(msg.sender, address(tokenA), address(tokenB), amountAIn, amountBOut);
     }
 
-    /// @notice Swaps approved Token B for Token A. The 3% input fee stays in the pool.
+    /// @notice Swaps approved Token B for Token A if the caller's minimum is met.
     /// @param amountBIn Token B paid by the caller.
+    /// @param minAmountAOut Minimum Token A accepted by the caller.
     /// @return amountAOut Token A sent to the caller.
-    function swapBForA(uint256 amountBIn) external nonReentrant returns (uint256 amountAOut) {
+    function swapBForA(uint256 amountBIn, uint256 minAmountAOut) external nonReentrant returns (uint256 amountAOut) {
         amountAOut = _swapOutput(amountBIn, reserveB, reserveA);
+        if (amountAOut < minAmountAOut) revert InsufficientOutputAmount(amountAOut, minAmountAOut);
         tokenB.safeTransferFrom(msg.sender, address(this), amountBIn);
         reserveB += amountBIn;
         reserveA -= amountAOut;

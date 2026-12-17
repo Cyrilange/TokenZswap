@@ -80,6 +80,7 @@ function fakeWallet(initialChain = '0x7a69', connected = true) {
 function fakeMarket() {
   const market = {
     canFundLocally: false,
+    supportsSlippage: true,
     getHistory: vi.fn<Market['getHistory']>(),
     fundLocalWallet: vi
       .fn<Market['fundLocalWallet']>()
@@ -167,12 +168,23 @@ it('uses explicit authorization, switches the wrong network and reacts to a wall
   ).toBeVisible();
 });
 
+it('disables swaps when the deployed AMM lacks minimum-output protection', async () => {
+  fakeMarket().supportsSlippage = false;
+  const user = userEvent.setup();
+  await connectBrowserWallet(user, fakeWallet().wallet);
+  await screen.findByRole('textbox', { name: 'You pay' });
+  expect(
+    screen.getByText(/does not support minimum-output protection yet/i),
+  ).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Swap tokens' })).toBeDisabled();
+});
+
 it('validates input, shows wallet and mining states, refreshes the pool and handles rejection', async () => {
   const market = fakeMarket();
   const user = userEvent.setup();
   let reportStatus: ReportStatus | undefined;
   let confirm: (() => void) | undefined;
-  market.swap.mockImplementationOnce((_side, _amount, report) => {
+  market.swap.mockImplementationOnce((_side, _amount, _minimum, report) => {
     reportStatus = report;
     return new Promise<void>((resolve) => {
       confirm = resolve;
@@ -189,7 +201,12 @@ it('validates input, shows wallet and mining states, refreshes the pool and hand
     screen.getByRole('button', { name: 'Reverse swap direction' }),
   );
   await user.click(screen.getByRole('button', { name: 'Swap tokens' }));
-  expect(market.swap).toHaveBeenCalledWith('B', 100n, expect.any(Function));
+  expect(market.swap).toHaveBeenCalledWith(
+    'B',
+    100n,
+    87n,
+    expect.any(Function),
+  );
   expect(await screen.findByText(/Preparing transaction/)).toBeVisible();
   reportStatus?.({ label: 'Swap tokens', phase: 'wallet' });
   expect(await screen.findByText(/Confirm in your wallet/)).toBeVisible();

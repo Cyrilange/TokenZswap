@@ -145,6 +145,20 @@ it('binds to Sepolia and its owner, rejecting account changes and insufficient f
   expect(sent).toHaveLength(0);
 });
 
+it('keeps the previous AMM deployment separate when resuming protected swaps', async () => {
+  const { session, wallet } = fixture();
+  const legacyKey = 'tokenzswap:sepolia:v1:' + owner;
+  const legacy = JSON.stringify([toBeHex(42, 32)]);
+  localStorage.setItem(legacyKey, legacy);
+  await session.refresh();
+  expect(session.confirmed).toHaveLength(0);
+  await session.send(0);
+  const resumed = new Session(wallet, owner);
+  await resumed.refresh();
+  expect(resumed.confirmed).toHaveLength(1);
+  expect(localStorage.getItem(legacyKey)).toBe(legacy);
+});
+
 it('blocks replay and validates the original transaction when restoring progress', async () => {
   const { wallet, state, session, sent } = fixture();
   await session.send(0);

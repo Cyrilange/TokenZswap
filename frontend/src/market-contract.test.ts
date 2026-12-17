@@ -53,6 +53,7 @@ const deployment: Deployment = {
 /** Registers read responses and records which exact contract methods the service signs. */
 function contract(target: string, reads: object = {}) {
   mocks.contracts.set(target, {
+    interface: { getFunction: () => ({ inputs: [{}, {}] }) },
     ...reads,
     connect: () => ({
       getFunction:
@@ -235,16 +236,16 @@ it('uses exact approvals before contract writes and preserves explicit chain con
   const report = vi.fn();
   await market.claim('A', report);
   await market.claim('B', report);
-  await market.swap('A', 50n, report);
-  await market.swap('B', 50n, report);
+  await market.swap('A', 50n, 45n, report);
+  await market.swap('B', 50n, 45n, report);
   await market.addLiquidity(90n, 60n, report);
   await market.removeLiquidity(12n, report);
   expect(mocks.send.mock.calls).toEqual([
     [deployment.sf2Faucet.address, 'faucet'],
     [deployment.tokenB.address, 'faucet'],
     [deployment.tokenA.address, 'approve', deployment.amm.address, 50n],
-    [deployment.amm.address, 'swapAForB', 50n],
-    [deployment.amm.address, 'swapBForA', 50n],
+    [deployment.amm.address, 'swapAForB', 50n, 45n],
+    [deployment.amm.address, 'swapBForA', 50n, 45n],
     [deployment.tokenA.address, 'approve', deployment.amm.address, 90n],
     [deployment.amm.address, 'addLiquidityBalanced', 90n, 60n, 0n],
     [deployment.amm.address, 'removeLiquidity', 12n],
@@ -305,11 +306,13 @@ it('stops after a reverted or rejected approval and rechecks the chain for every
     hash: '0x1234',
     wait: async () => ({ status: 0 }),
   });
-  await expect(market.swap('A', 12n, report)).rejects.toThrow(
+  await expect(market.swap('A', 12n, 1n, report)).rejects.toThrow(
     'did not confirm',
   );
   mocks.send.mockRejectedValueOnce({ code: 4001 });
-  await expect(market.swap('A', 12n, report)).rejects.toEqual({ code: 4001 });
+  await expect(market.swap('A', 12n, 1n, report)).rejects.toEqual({
+    code: 4001,
+  });
   mocks.send.mockResolvedValueOnce({
     hash: '0x1234',
     wait: async () => {
@@ -317,7 +320,7 @@ it('stops after a reverted or rejected approval and rechecks the chain for every
       return { status: 1 };
     },
   });
-  await expect(market.swap('A', 12n, report)).rejects.toThrow(
+  await expect(market.swap('A', 12n, 1n, report)).rejects.toThrow(
     'account or network changed',
   );
   expect(mocks.send).toHaveBeenCalledTimes(3);

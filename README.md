@@ -8,15 +8,17 @@ This is an educational 42 project for test assets. The local Anvil deployment in
 
 | Goal                                    | Command       | Result                                                                              |
 | --------------------------------------- | ------------- | ----------------------------------------------------------------------------------- |
-| Present the existing exchange at school | `make demo`   | Sepolia exchange on port 8080                                                       |
-| Practice with disposable accounts       | `make up`     | Anvil on port 8545 and the exchange on port 8080                                    |
+| Inspect the existing Sepolia pool | `make demo`   | Sepolia exchange on port 8080                                                       |
+| Demonstrate all mandatory workflows       | `make up`     | Anvil on port 8545 and the exchange on port 8080                                    |
 | Create a separate Sepolia deployment    | `make deploy` | MetaMask deployment wizard on port 4174. Each public transaction requires approval. |
+
+**For a full evaluation, start with [Anvil](#quick-start) and follow the [two-wallet walkthrough](#evaluation-walkthrough).** On the existing Sepolia deployment, the swap panel shows quotes but disables submission. You can still demonstrate liquidity and NFT sales on Sepolia.
 
 ## Architecture
 
 React and Material UI render the exchange. [The market service](frontend/src/market.ts) uses ethers.js to read balances and send transaction requests through the selected wallet. [The AMM](code/src/AMM.sol) executes trades, accounts for reserves and holds listed NFTs. The blockchain stores ownership and balances. Nginx serves the application and its configuration. The exchange requires no application server, database or user registration.
 
-![Anvil swap preview for 100 SF2 with both pool reserves visible](documentation/screenshots/swap.png)
+![Anvil swap preview for 100 SF2 with both reserves and the minimum received](documentation/screenshots/swap.png)
 
 ## School demo on Sepolia
 
@@ -30,7 +32,7 @@ The Makefile detects `docker compose` or standalone `docker-compose` supporting 
 
 Open [the exchange](http://127.0.0.1:8080) after the startup check succeeds. Confirm **Ethereum Sepolia** (11155111), connect a test wallet and approve the network switch if prompted. Bring Sepolia ETH for gas, including the first token claims. Use **Claim SF2** and **Claim TKB** to obtain test assets. Each faucet allows one claim of 1,000 tokens per address every three minutes. SF2 distribution depends on the remaining stock. Pool balances, faucet inventory and listings are shared and can change.
 
-The frontend mounts the [Sepolia addresses and ABIs](deployment/sepolia/deployment.json) read-only. Startup checks the page and served configuration. It does not start Anvil, overwrite local exports or broadcast transactions. The demo shares the frontend service with `make up`. Reload the browser after switching modes.
+The frontend mounts the [Sepolia addresses and ABIs](deployment/sepolia/deployment.json) read-only. The current Sepolia AMM predates minimum-output protection, so the updated frontend displays quotes but disables swap submission on that deployment. Use `make up` to demonstrate swaps with the slippage limit. Enabling protected Sepolia swaps requires an owner-authorized AMM deployment, fresh pool setup, manifest update and frontend publication. Startup checks the page and served configuration. It does not start Anvil, overwrite local exports or broadcast transactions. The demo shares the frontend service with `make up`. Reload the browser after switching modes.
 
 Use `make demo FRONTEND_PORT=18080` if port 8080 is busy. Run `make down` to stop the project, including Anvil if already running.
 
@@ -96,7 +98,7 @@ Start with a fresh Anvil deployment for the exact figures below. Use two disposa
 
 1. **Connect.** Choose **Connect wallet**, select the extension, then switch to **Anvil Local**. If prompted, add RPC `http://127.0.0.1:8545`, chain ID `31337` and currency `ETH`. The app uses EIP-6963 for wallet discovery and supports legacy EIP-1193 providers.
 2. **Fund the accounts.** Choose **Get local test ETH** if the account has less than 0.01 ETH. This sends 1 local ETH after verifying the loopback node is Anvil. Select **Claim SF2** and **Claim TKB**. Each successful claim credits 1,000 tokens. The cooldown is three minutes per wallet and per token. Check both balances in **Wallet**.
-3. **Swap as Alice.** On a fresh pool, enter 100 SF2. The preview shows approximately 96.068139 TKB. Approve the spend if asked, then confirm the swap. Check that the SF2 reserve reaches 10,100. Reverse direction and trade 10 TKB back.
+3. **Swap as Alice.** On a fresh pool, enter 100 SF2. The preview shows approximately 96.068139 TKB and a minimum of 95.107457 TKB at 1% slippage. Approve the spend if asked, then confirm the swap. Check that the SF2 reserve reaches 10,100. Reverse direction and trade 10 TKB back.
 4. **Provide liquidity.** In **Liquidity**, set both maximums to 10. Confirm the approvals and deposit. The pool uses the current reserve ratio. Check **Your LP shares**, withdraw 1 TZLP, then select **Use all LP shares** and withdraw the remainder. Alice's TZLP should return to zero.
 5. **Buy and cancel.** In **NFT market**, buy NFT #0 for 25 TKB. Choose **List an NFT**, keep the demo collection address, enter token ID 0, choose SF2 and set a price of 12. Approve the NFT and confirm the listing. Cancel it as Alice. The NFT returns to Alice.
 6. **Check a second buyer.** Relist NFT #0 for 12 SF2. Switch to Bob, refresh the pool and buy the listing. Check that Alice receives 12 SF2, Bob owns the NFT and neither reserve changes. The next listing ID changes each time the same NFT is relisted.
@@ -104,6 +106,20 @@ Start with a fresh Anvil deployment for the exact figures below. Use two disposa
 An approval and the action it authorizes are separate transactions. Wait for each confirmation. Rejecting the second request can leave an allowance in place. Use **Refresh pool** after another account trades. **Disconnect wallet** ends the app session. Wallet permissions and on-chain approvals remain separate.
 
 ![Fixed-price listing for demo NFT 0 payable in TKB](documentation/screenshots/marketplace.png)
+
+### Prove that the NFT market is independent
+
+Pause before and after each NFT action in steps 5 and 6. Run the [read-only checks](#verify-the-result-independently) below. Keep the two reserve values and total TZLP supply for comparison.
+
+| Action | Owner of NFT #0 afterwards | Payment |
+| --- | --- | --- |
+| Alice buys the initial listing | Alice | 25 TKB to the initial seller |
+| Alice lists for 12 SF2 | AMM | None |
+| Alice cancels | Alice | None |
+| Alice relists | AMM | None |
+| Bob buys | Bob | 12 SF2 to Alice |
+
+The same [AMM contract](code/src/AMM.sol) holds the NFT in escrow and enforces the seller's fixed price. It transfers payment directly from buyer to seller. The constant-product formula and 3% swap fee apply only to swaps. With no intervening pool activity, both reserves and total TZLP supply stay unchanged throughout the table.
 
 ### Verify the result independently
 
@@ -116,7 +132,8 @@ NFT=$(python3 -c 'import json; print(json.load(open("frontend/public/deployment.
 cast chain-id
 cast call "$AMM" 'reserveA()(uint256)'
 cast call "$AMM" 'reserveB()(uint256)'
-cast call "$AMM" 'lpToken()(address)'
+LP=$(cast call "$AMM" 'lpToken()(address)')
+cast call "$LP" 'totalSupply()(uint256)'
 cast call "$NFT" 'ownerOf(uint256)(address)' 0
 ```
 
@@ -140,11 +157,11 @@ With 10,000 of each token and 100 SF2 in, the formula uses 97 SF2 to calculate t
 - **NFT sales** use a separate listing ID and a fixed price. The contract holds the NFT until purchase or seller cancellation. Payment goes from buyer to seller in the same transaction as delivery. A failed transfer reverts the entire sale.
 - **Token distribution** preserves the [original Tokenizer implementation](https://github.com/Cyrilange/Tokenizer/blob/1ca0411c5677198870b7753032e44bb71d3b8e5d/code/sources/contract/SocialFii42.sol). Only its owner can mint. The separate [SF2 faucet](code/src/SF2Faucet.sol) transfers existing tokens. TKB has a test-only minting faucet.
 
-See [contract diagrams, events, rounding and limitations](documentation/contracts.md), [Sepolia deployment evidence](documentation/requirements.md#sepolia-deployment-evidence) and the [optional feature review](documentation/requirements.md#section-v-review).
+See [contract diagrams, events, rounding and limitations](documentation/contracts.md), [Sepolia deployment evidence](documentation/requirements.md#sepolia-deployment-evidence) and the [optional feature review](documentation/requirements.md#optional-subject-bonuses).
 
 ## Price impact and transaction history
 
-In **Swap**, enter a valid amount to see the estimated output, the input fee and the price impact before granting any approval. For 100 SF2 against 10,000 SF2 and 10,000 TKB, the preview shows 3 SF2 in fees, 0.96% curve impact and 96.068139 TKB out. The impact compares the average execution rate on the effective input with the pre-trade spot rate, before rounding the output. A later change in reserves can still affect execution.
+In **Swap**, enter a valid amount to see the estimated output, the input fee and the price impact before granting any approval. For 100 SF2 against 10,000 SF2 and 10,000 TKB, the preview shows 3 SF2 in fees, 0.96% curve impact and 96.068139 TKB out. The impact compares the average execution rate on the effective input with the pre-trade spot rate, before rounding the output. Set **Maximum slippage** before submitting. The default is 1%. The app sends a minimum output to the AMM, which reverts if execution would deliver less. The existing Sepolia AMM predates this protection. Swaps there remain unavailable until the owner deploys an updated AMM. A minimum output limits unfavorable execution after a reserve change, but does not prevent transaction ordering or guarantee inclusion.
 
 Open **History** with a connected wallet to read the selected AMM's events. Switch between **Spot price**, **SF2 reserve** and **TKB reserve**. Drag the slider or use its arrow keys to inspect a block close. Select **My wallet** to limit the transaction list to your activity. Select a transaction type to narrow the results. NFT purchases include the seller. Expand a row to see the hash and addresses, with an explorer link on Sepolia.
 
@@ -168,7 +185,7 @@ npm --prefix frontend run build
 npm --prefix frontend audit --audit-level=high
 ```
 
-`make test` runs `make test-contracts`, `make test-deployment`, `make test-frontend` and `make test-etherscan`. Forge checks the financial formulas, revert paths, access control, events, escrow, and randomized operation sequences. Python tests check manifest generation, wallet bundle generation and the demo startup checks. Vitest and Testing Library cover the wallet, forms and transaction lifecycle. Forge coverage excludes test harnesses. Frontend coverage excludes test files and the React bootstrap in `main.tsx`, exercised through Playwright.
+`make test` runs `make test-contracts`, `make test-deployment`, `make test-frontend` and `make test-etherscan`. Forge checks the financial formulas, revert paths, access control, events, escrow, and randomized operation sequences. Python tests check manifest generation, wallet bundle generation and the demo startup checks. Vitest and Testing Library cover the wallet, forms and transaction lifecycle. Forge coverage excludes test harnesses. Frontend coverage excludes test files and both React bootstrap files. Playwright exercises the exchange in Chromium.
 
 ### Browser tests
 
@@ -295,13 +312,14 @@ make up-sepolia
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Wallet is missing or access is denied      | Enable the extension for this site, choose **Check again**, or use **Renew wallet access** after error 4100.                                                                   |
 | Wallet shows the wrong chain or stale data | Check the RPC and chain ID against `/deployment.json`. Reload after changing deployments. Use a fresh disposable account if a reset chain conflicts with cached wallet nonces. |
+| Swaps are disabled | Check the chain ID. For the existing Sepolia pool this is expected. On Anvil, run `make deploy-local` to replace an older deployment in the manifest, then reload and claim fresh tokens. |
 | A deposit seems to have no effect          | Check that the deposit itself confirmed after both token approvals. Select **Refresh pool** and check **Your LP shares**.                                                      |
 | The NFT purchase button is unavailable     | The seller sees **Cancel listing**. Use a second account with enough of the requested token and test ETH. Check that the listing is still active.                              |
 | The SF2 faucet is empty                    | Transfer existing SF2 directly to the **sf2Faucet** address from the manifest. The initial inventory covers 100 claims.                                                        |
 | The demo listing is gone                   | The current owner can relist it. For a fresh local exercise, deploy again and reload.                                                                                          |
 | A small trade or withdrawal reverts        | A result rounded down to zero is rejected. Try a larger amount and check reserves, approvals and balances.                                                                     |
 
-Swaps have no minimum output or deadline. Quoted output can change before inclusion. Fee-on-transfer and rebasing tokens are unsupported. Verify collection addresses before buying. Direct transfers to the AMM can strand assets. The contracts have not been independently audited. Use test assets only.
+New AMM deployments enforce a user-selected minimum output, with a default tolerance of 1% and a maximum of 50%. They have no deadline. The existing Sepolia AMM has not been redeployed with minimum-output support, so swaps on that deployment are unavailable in the updated interface. Slippage protection does not prevent transaction ordering or guarantee execution. Fee-on-transfer and rebasing tokens are unsupported. Verify collection addresses before buying. Direct transfers to the AMM can strand assets. The contracts have not been independently audited. Use test assets only.
 
 ## Vercel hosting and CI/CD
 
