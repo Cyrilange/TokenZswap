@@ -68,23 +68,44 @@ jobs:
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: |
-          # Report status codes only. The API responses can contain private project settings.
-          report_status() {
-            local label="$1"
-            local route="$2"
-            local status
-            if status=$(printf 'Authorization: Bearer %s\n' "$VERCEL_TOKEN" |
-              curl --silent --max-time 10 --output /dev/null --write-out '%{http_code}' \
-                --header @- "https://api.vercel.com$route"); then
-              printf '%s returned HTTP %s\n' "$label" "$status"
-            else
-              printf '%s request failed before receiving an HTTP status\n' "$label"
-            fi
-          }
+          node --input-type=module <<'JS'
+          const team = encodeURIComponent(process.env.VERCEL_ORG_ID);
+          const project = encodeURIComponent(process.env.VERCEL_PROJECT_ID);
+          const lookups = [
+            ["User", "/v2/user"],
+            ["Team", `/v2/teams/${team}`],
+            ["Project", `/v9/projects/${project}?teamId=${team}`],
+          ];
 
-          report_status "User lookup" "/v2/user"
-          report_status "Team lookup" "/v2/teams/$VERCEL_ORG_ID"
-          report_status "Project lookup" "/v9/projects/$VERCEL_PROJECT_ID?teamId=$VERCEL_ORG_ID"
+          // Map API errors to fixed labels so response bodies never appear in the logs.
+          const reasons = [
+            [/missing.*token|missing_token/i, "The API received no token"],
+            [/expired/i, "The API reported an expired token"],
+            [/revoked/i, "The API reported a revoked token"],
+            [/invalid.*token|incorrect.*token|token.*(?:invalid|not valid|not found)/i, "The API rejected the token as invalid"],
+            [/saml|single.sign.on|\bsso\b/i, "The API reported an SSO restriction"],
+            [/scope|permission|access denied/i, "The API reported an access restriction"],
+          ];
+
+          for (const [label, route] of lookups) {
+            try {
+              const response = await fetch(`https://api.vercel.com${route}`, {
+                headers: { Authorization: `Bearer ${process.env.VERCEL_TOKEN}` },
+                redirect: "error",
+                signal: AbortSignal.timeout(10_000),
+              });
+              console.log(`${label} lookup returned HTTP ${response.status}`);
+              if (!response.ok) {
+                const { error } = (await response.json().catch(() => null)) ?? {};
+                const details = `${error?.code ?? ""} ${error?.message ?? ""}`;
+                const reason = reasons.find(([pattern]) => pattern.test(details));
+                if (reason) console.log(`${label} lookup: ${reason[1]}`);
+              }
+            } catch {
+              console.log(`${label} lookup failed before receiving an HTTP status`);
+            }
+          }
+          JS
       - name: Build production artifacts
         if: github.ref == 'refs/heads/main' && steps.vercel.outputs.ready == 'true'
         run: vercel build --prod --token=${{ secrets.VERCEL_TOKEN }}
