@@ -58,8 +58,33 @@ jobs:
         if: steps.vercel.outputs.ready == 'true'
         run: npm install --global vercel@69.1.0
       - name: Pull Vercel project settings
+        id: pull
         if: steps.vercel.outputs.ready == 'true'
-        run: vercel pull --yes --environment=${{ github.ref == 'refs/heads/main' && 'production' || 'preview' }} --token=${{ secrets.VERCEL_TOKEN }}
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: vercel pull --yes --environment=${{ github.ref == 'refs/heads/main' && 'production' || 'preview' }} --token="$VERCEL_TOKEN"
+      - name: Diagnose Vercel project access
+        if: failure() && steps.pull.outcome == 'failure'
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          # Report status codes only. The API responses can contain private project settings.
+          report_status() {
+            local label="$1"
+            local route="$2"
+            local status
+            if status=$(printf 'Authorization: Bearer %s\n' "$VERCEL_TOKEN" |
+              curl --silent --max-time 10 --output /dev/null --write-out '%{http_code}' \
+                --header @- "https://api.vercel.com$route"); then
+              printf '%s returned HTTP %s\n' "$label" "$status"
+            else
+              printf '%s request failed before receiving an HTTP status\n' "$label"
+            fi
+          }
+
+          report_status "User lookup" "/v2/user"
+          report_status "Team lookup" "/v2/teams/$VERCEL_ORG_ID"
+          report_status "Project lookup" "/v9/projects/$VERCEL_PROJECT_ID?teamId=$VERCEL_ORG_ID"
       - name: Build production artifacts
         if: github.ref == 'refs/heads/main' && steps.vercel.outputs.ready == 'true'
         run: vercel build --prod --token=${{ secrets.VERCEL_TOKEN }}
